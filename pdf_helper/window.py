@@ -7,7 +7,7 @@ from PyQt6.QtGui import QAction, QGuiApplication
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QInputDialog,
     QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QToolButton,
-    QVBoxLayout, QWidget, QApplication, QSplitter, QDialog,
+    QVBoxLayout, QWidget, QApplication, QSplitter, QDialog, QProgressBar,
 )
 
 from .service import SUPPORTED_SUFFIXES, MergeCancelled, generate_password, merge_documents
@@ -19,6 +19,7 @@ from .preview import format_file_size
 from .preview_panel import PdfPreviewPanel
 from .page_plan import PagePlan
 from .page_editor import PageEditorDialog
+from .merge_control import MergeControl, MergeProgress
 
 
 class FileList(QListWidget):
@@ -36,9 +37,9 @@ class FileList(QListWidget):
         self.setDropIndicatorShown(True)
         self.setAcceptDrops(True)
 
-    def renumber(self):
+    def renumber(self, row: int | None = None):
         """파일 목록의 현재 행 번호를 병합 순서로 표시한다."""
-        for index in range(self.count()):
+        for index in range(self.count()) if row is None else (row,):
             item = self.item(index)
             path = Path(item.data(Qt.ItemDataRole.UserRole))
             status = item.data(Qt.ItemDataRole.UserRole + 1)
@@ -53,7 +54,27 @@ class FileList(QListWidget):
             elif pages:
                 details.append(f"{pages}페이지")
             info = " · " + " · ".join(details) if details else ""
-            item.setText(f"{index + 1}.  {path.name}  ({path.suffix[1:].upper()}){info}{suffix}")
+            progress = item.data(Qt.ItemDataRole.UserRole + 5)
+            task = f" · [{progress}]" if progress else ""
+            item.setText(f"{index + 1}.  {path.name}  ({path.suffix[1:].upper()}){info}{suffix}{task}")
+
+    def reset_merge_states(self):
+        for index in range(self.count()):
+            self.item(index).setData(Qt.ItemDataRole.UserRole + 5, "대기")
+        self.renumber()
+
+    def set_merge_state(self, row: int, status: str):
+        if 0 <= row < self.count():
+            self.item(row).setData(Qt.ItemDataRole.UserRole + 5, status)
+            self.renumber(row)
+
+    def finish_merge_states(self, active: int | None, outcome: str):
+        for index in range(self.count()):
+            item = self.item(index)
+            state = item.data(Qt.ItemDataRole.UserRole + 5)
+            if state != "처리 완료":
+                item.setData(Qt.ItemDataRole.UserRole + 5, outcome if index == active else "미처리")
+        self.renumber()
 
     def page_plan(self, item) -> PagePlan | None:
         data = item.data(Qt.ItemDataRole.UserRole + 4)
@@ -185,13 +206,16 @@ class MergeWorker(QObject):
     cancelled = pyqtSignal()
     password_requested = pyqtSignal(object)
     pdf_status_changed = pyqtSignal(str, str)
+    progress_changed = pyqtSignal(object)
 
     def __init__(self, inputs: list[str], output: str, password: str | None,
-                 known_passwords: tuple[str, ...] = (), page_plans: dict[str, PagePlan] | None = None):
+                 known_passwords: tuple[str, ...] = (), page_plans: dict[str, PagePlan] | None = None,
+                 control: MergeControl | None = None):
         super().__init__()
         self.inputs, self.output, self.password = inputs, output, password
         self.known_passwords = known_passwords
         self.page_plans = dict(page_plans or {})
+        self.control = control if control is not None else MergeControl()
 
     def _request_password(self, path: Path, retry: bool) -> str | None:
         # BlockingQueuedConnection으로 GUI 스레드에서 입력을 받고 작업 스레드만 대기한다.
@@ -208,6 +232,8 @@ class MergeWorker(QObject):
                 request_password=self._request_password,
                 known_passwords=self.known_passwords,
                 page_plans=self.page_plans,
+                control=self.control,
+                report_progress=self.progress_changed.emit,
                 report_status=lambda path, status: self.pdf_status_changed.emit(str(path), status),
             )
         except MergeCancelled:
@@ -258,10 +284,17 @@ class PdfHelperWindow(QMainWindow):
         self.install_worker = None
         self._dependency_check_pending = False
         self._editing_pages = False
+        self._merge_control: MergeControl | None = None
+        self._active_merge_index: int | None = None
+        self._cancel_pending = False
         root = QWidget()
         self.setCentralWidget(root)
         self.setAcceptDrops(True)
-        layout = QVBoxLayout(root)
+        outer = QVBoxLayout(root)
+        self.input_panel = QWidget()
+        outer.addWidget(self.input_panel, 1)
+        layout = QVBoxLayout(self.input_panel)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
         layout.addWidget(QLabel("PDF·Word 파일을 추가하세요. 목록 순서대로 합쳐집니다."))
 
@@ -365,10 +398,22 @@ class PdfHelperWindow(QMainWindow):
         self.generate_button.click()
 
         self.status_label = QLabel("준비")
-        layout.addWidget(self.status_label)
+        self.status_label.setWordWrap(True)
+        outer.addWidget(self.status_label)
+        self.merge_progress = QProgressBar()
+        self.merge_progress.setFormat("%p% (파일 + 저장 단계 기준)")
+        self.merge_progress.hide()
+        outer.addWidget(self.merge_progress)
+        action_row = QHBoxLayout()
         self.merge_button = QPushButton("PDF 저장")
         self.merge_button.clicked.connect(self._start_merge)
-        layout.addWidget(self.merge_button)
+        action_row.addWidget(self.merge_button, 1)
+        self.cancel_button = QPushButton("작업 취소")
+        self.cancel_button.clicked.connect(self._cancel_merge)
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.hide()
+        action_row.addWidget(self.cancel_button)
+        outer.addLayout(action_row)
         QTimer.singleShot(200, self._check_dependencies)
         record_event("MAIN_WINDOW_INIT_FINISH")
 
@@ -622,6 +667,9 @@ class PdfHelperWindow(QMainWindow):
 
     @pyqtSlot(object)
     def _request_input_password(self, request):
+        if self._merge_control is not None and self._merge_control.cancelled:
+            request["password"] = None
+            return
         path = request["path"]
         prefix = "비밀번호가 올바르지 않습니다. 다시 입력하세요.\n\n" if request["retry"] else ""
         password, accepted = QInputDialog.getText(
@@ -651,18 +699,30 @@ class PdfHelperWindow(QMainWindow):
                 return
         record_event("MERGE_PREPARED", count=len(paths), encrypted=password is not None)
         self.files.reset_pdf_statuses()
+        self.files.reset_merge_states()
         known_passwords = self.preview.known_passwords(paths)
         self.preview.suspend()
-        self.centralWidget().setEnabled(False)
+        self.input_panel.setEnabled(False)
+        self.merge_button.setEnabled(False)
         self.setAcceptDrops(False)
-        self.status_label.setText("PDF 생성 중...")
+        self._merge_control = MergeControl()
+        self._active_merge_index = None
+        self._cancel_pending = False
+        self.merge_progress.setRange(0, len(paths) + 1)
+        self.merge_progress.setValue(0)
+        self.merge_progress.show()
+        self.cancel_button.setEnabled(True)
+        self.cancel_button.show()
+        self.status_label.setText(f"0/{len(paths)}개 파일 처리 · 입력 확인 중")
         self.thread = QThread(self)
-        self.worker = MergeWorker(paths, output, password, known_passwords, self.files.page_plans())
+        self.worker = MergeWorker(paths, output, password, known_passwords, self.files.page_plans(),
+                                  self._merge_control)
         self.worker.moveToThread(self.thread)
         self.worker.password_requested.connect(
             self._request_input_password, Qt.ConnectionType.BlockingQueuedConnection
         )
         self.worker.pdf_status_changed.connect(self.files.set_pdf_status)
+        self.worker.progress_changed.connect(self._merge_progress_changed)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self._success)
         self.worker.failed.connect(self._failure)
@@ -675,9 +735,61 @@ class PdfHelperWindow(QMainWindow):
         self.thread.finished.connect(self._clear_worker)
         self.thread.start()
 
+    @pyqtSlot(object)
+    def _merge_progress_changed(self, progress: MergeProgress):
+        phase = progress.phase
+        states = {
+            "converting": "Word 변환 중",
+            "reading": "PDF 읽는 중",
+            "password": "비밀번호 입력 대기",
+            "appending": "페이지 병합 중",
+            "file_done": "처리 완료",
+        }
+        if progress.index is not None and phase in states:
+            self.files.set_merge_state(progress.index, states[phase])
+            self._active_merge_index = None if phase == "file_done" else progress.index
+        self.merge_progress.setValue(progress.total + 1 if phase == "done" else progress.completed)
+        if phase in ("committing", "done"):
+            self.cancel_button.setEnabled(False)
+        if self._cancel_pending:
+            return
+        detail = {
+            "validating": "입력 확인 중",
+            "converting": "Word 변환 중",
+            "reading": "PDF 읽는 중",
+            "password": "비밀번호 입력 대기",
+            "appending": "페이지 병합 중",
+            "file_done": "파일 처리 완료",
+            "encrypting": "결과 PDF 암호화 중",
+            "writing": "임시 PDF 저장 중",
+            "committing": "최종 파일 교체 중 (취소 불가)",
+            "done": "저장 완료",
+        }.get(phase, phase)
+        name = f" · {progress.source.name}" if progress.source else ""
+        self.status_label.setText(
+            f"{progress.completed}/{progress.total}개 파일 처리 · {progress.pages}페이지 · {detail}{name}"
+        )
+
+    def _cancel_merge(self):
+        if self._merge_control is None or self._cancel_pending:
+            return
+        self.cancel_button.setEnabled(False)
+        if self._merge_control.request_cancel():
+            self._cancel_pending = True
+            record_event("MERGE_CANCEL_REQUESTED")
+            self.status_label.setText("작업 취소 요청 · 현재 처리 단계가 안전하게 끝나기를 기다리는 중...")
+        else:
+            self.status_label.setText("최종 파일 교체가 시작되어 취소할 수 없습니다.")
+
     def _clear_worker(self):
         record_event("MERGE_THREAD_FINISHED")
-        self.centralWidget().setEnabled(True)
+        self.input_panel.setEnabled(True)
+        self.merge_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.hide()
+        self._merge_control = None
+        self._cancel_pending = False
+        self._active_merge_index = None
         self.preview.resume()
         self.setAcceptDrops(True)
         self.thread = None
@@ -687,14 +799,20 @@ class PdfHelperWindow(QMainWindow):
             QTimer.singleShot(0, self._check_dependencies)
 
     def _cancelled(self):
-        self.status_label.setText("비밀번호 입력 취소 · PDF 병합 중단")
+        self.cancel_button.setEnabled(False)
+        self.files.finish_merge_states(self._active_merge_index, "취소")
+        self.status_label.setText("PDF 병합 취소 · 기존 결과 파일은 변경하지 않았습니다.")
 
     def _success(self, pages):
         record_event("MERGE_SUCCEEDED", pages=pages)
+        self.cancel_button.setEnabled(False)
+        self.merge_progress.setValue(self.merge_progress.maximum())
         self.status_label.setText(f"완료: {pages}페이지를 저장했습니다.")
         QTimer.singleShot(0, lambda: QMessageBox.information(self, "완료", f"{pages}페이지 PDF 저장 완료\n{self.output_field.text()}"))
 
     def _failure(self, reason):
         record_event("MERGE_FAILED")
+        self.cancel_button.setEnabled(False)
+        self.files.finish_merge_states(self._active_merge_index, "실패")
         self.status_label.setText("실패: " + reason)
         QTimer.singleShot(0, lambda detail=reason: QMessageBox.critical(self, "병합 실패", detail))
