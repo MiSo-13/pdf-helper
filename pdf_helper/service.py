@@ -12,6 +12,8 @@ from collections.abc import Callable, Mapping, Sequence
 from pypdf import PdfReader, PdfWriter
 
 from .page_plan import PagePlan, file_signature
+from .merge_control import MergeCancelled, MergeControl, MergeProgress
+from .conversion_process import run_cancellable
 
 SUPPORTED_SUFFIXES = frozenset({".pdf", ".doc", ".docx"})
 PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -41,7 +43,8 @@ def find_libreoffice() -> str:
     raise RuntimeError("Word 변환을 위해 LibreOffice 설치가 필요합니다.")
 
 
-def convert_word_to_pdf(word_path: Path, work_dir: Path) -> Path:
+def convert_word_to_pdf(word_path: Path, work_dir: Path, *,
+                        control: MergeControl | None = None) -> Path:
     word_path = Path(word_path).resolve()
     if word_path.suffix.lower() not in (".docx", ".doc"):
         raise ValueError("Word 파일은 .docx 또는 .doc 형식이어야 합니다.")
@@ -58,7 +61,10 @@ def convert_word_to_pdf(word_path: Path, work_dir: Path) -> Path:
         "--outdir", str(output), str(word_path),
     ]
     try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        if control is None:
+            result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        else:
+            result = run_cancellable(command, control, timeout=120)
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError(f"Word 변환 시간 초과: {word_path.name}") from exc
     if result.returncode != 0:
@@ -67,10 +73,6 @@ def convert_word_to_pdf(word_path: Path, work_dir: Path) -> Path:
     if not converted.is_file() or converted.stat().st_size == 0:
         raise RuntimeError(f"Word 변환 결과가 없습니다: {word_path.name}")
     return converted
-
-
-class MergeCancelled(Exception):
-    """사용자가 입력 PDF 비밀번호 요청을 취소했다."""
 
 
 PasswordRequest = Callable[[Path, bool], str | None]
@@ -83,9 +85,12 @@ def _open_input_pdf(
     cached_passwords: list[str],
     request_password: PasswordRequest | None,
     report_status: PdfStatus | None,
+    checkpoint: Callable[[], None],
 ) -> PdfReader:
     """빈 열람 암호, 이번 병합에서 확인된 암호, 사용자 입력 순서로 확인한다."""
+    checkpoint()
     reader = PdfReader(str(target), strict=False)
+    checkpoint()
 
     def status(value: str) -> None:
         if report_status is not None and source.suffix.lower() == ".pdf":
@@ -101,6 +106,7 @@ def _open_input_pdf(
 
     status("비밀번호 필요")
     for candidate in cached_passwords:
+        checkpoint()
         if reader.decrypt(candidate):
             return reader
 
@@ -109,7 +115,9 @@ def _open_input_pdf(
 
     retry = False
     while True:
+        checkpoint()
         candidate = request_password(source, retry)
+        checkpoint()
         if candidate is None:
             raise MergeCancelled("입력 PDF 비밀번호 입력을 취소했습니다.")
         if candidate and reader.decrypt(candidate):
@@ -128,8 +136,25 @@ def merge_documents(
     report_status: PdfStatus | None = None,
     known_passwords: Sequence[str] = (),
     page_plans: Mapping[str | Path, PagePlan] | None = None,
+    control: MergeControl | None = None,
+    report_progress: Callable[[MergeProgress], None] | None = None,
 ) -> int:
-    """PDF/Word를 순서대로 병합한다. 입력 암호는 이번 작업에서만 재사용한다."""
+    """PDF/Word를 순서대로 병합하고 최종 교체 전까지 안전하게 취소할 수 있다."""
+    def checkpoint():
+        if control is not None:
+            control.checkpoint()
+
+    completed = 0
+    total = len(inputs)
+    pages = 0
+
+    def progress(phase: str, index: int | None = None, source: Path | None = None):
+        if report_progress is not None:
+            report_progress(MergeProgress(phase, completed, total, pages, index, source))
+
+    checkpoint()
+    progress("validating")
+    checkpoint()
     if not inputs:
         raise ValueError("병합할 파일을 하나 이상 추가하세요.")
     sources = [Path(value).expanduser().resolve() for value in inputs]
@@ -141,6 +166,7 @@ def merge_documents(
     if destination in sources:
         raise ValueError("결과 파일은 입력 파일과 다른 경로여야 합니다.")
     for source in sources:
+        checkpoint()
         if source.suffix.lower() not in SUPPORTED_SUFFIXES:
             raise ValueError(f"지원하지 않는 파일 형식: {source.name}")
         if not source.is_file():
@@ -148,6 +174,7 @@ def merge_documents(
 
     plans = {Path(path).expanduser().resolve(): plan for path, plan in (page_plans or {}).items()}
     for source, plan in plans.items():
+        checkpoint()
         if source not in sources or source.suffix.lower() != ".pdf":
             raise ValueError("페이지 편집은 병합 목록의 PDF에만 적용할 수 있습니다.")
         if file_signature(source) != plan.signature:
@@ -159,14 +186,34 @@ def merge_documents(
         with tempfile.TemporaryDirectory(prefix="pdf-helper-") as tmp:
             # Word별 작업 폴더를 분리해 같은 파일명도 결과가 충돌하지 않도록 한다.
             for index, source in enumerate(sources):
+                checkpoint()
                 if source.suffix.lower() == ".pdf":
                     target = source
                 else:
-                    target = convert_word_to_pdf(source, Path(tmp) / str(index))
+                    progress("converting", index, source)
+                    checkpoint()
+                    if control is None:
+                        target = convert_word_to_pdf(source, Path(tmp) / str(index))
+                    else:
+                        target = convert_word_to_pdf(source, Path(tmp) / str(index), control=control)
+                checkpoint()
+                progress("reading", index, source)
+
+                def ask_password(path, retry):
+                    progress("password", index, source)
+                    checkpoint()
+                    value = request_password(path, retry)
+                    checkpoint()
+                    progress("reading", index, source)
+                    return value
                 # 비표준 PDF의 중복 키 등은 가능한 범위에서 복구해 읽는다.
                 reader = _open_input_pdf(
-                    target, source, cached_passwords, request_password, report_status
+                    target, source, cached_passwords,
+                    ask_password if request_password is not None else None, report_status, checkpoint,
                 )
+                checkpoint()
+                progress("appending", index, source)
+                checkpoint()
                 plan = plans.get(source)
                 if plan is None:
                     writer.append(reader)
@@ -177,23 +224,40 @@ def merge_documents(
                     # pypdf의 append를 이용해 선택 페이지와 연결된 문서 구조를 유지한다.
                     writer.append(reader, pages=[page.index for page in plan.pages])
                     for offset, page in enumerate(plan.pages):
+                        checkpoint()
                         if page.rotation:
                             writer.pages[start + offset].rotate(page.rotation)
+                checkpoint()
+                completed += 1
+                pages = len(writer.pages)
+                progress("file_done", index, source)
+            checkpoint()
             page_count = len(writer.pages)
             if not page_count:
                 raise ValueError("병합할 PDF 페이지가 없습니다.")
             if password is not None:
+                progress("encrypting")
+                checkpoint()
                 writer.encrypt(user_password=password, algorithm="AES-256")
+            checkpoint()
+            progress("writing")
+            checkpoint()
             fd, staged = tempfile.mkstemp(prefix=".pdf-helper-", suffix=".pdf", dir=destination.parent)
             try:
                 with os.fdopen(fd, "wb") as stream:
                     writer.write(stream)
+                    checkpoint()
                     stream.flush()
                     os.fsync(stream.fileno())
+                checkpoint()
+                if control is not None:
+                    control.begin_commit()
+                progress("committing")
                 os.replace(staged, destination)
             finally:
                 if os.path.exists(staged):
                     os.unlink(staged)
+            progress("done")
             return page_count
     finally:
         cached_passwords.clear()
