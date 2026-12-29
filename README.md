@@ -233,3 +233,10 @@ PNG 파일이 있으면 소스 실행에서도 창 아이콘으로 표시됩니�
 CI와 패키지 빌드는 `constraints-ci.txt`의 검증된 의존성 버전을 사용합니다. 소스 설치 허용 범위는 `requirements.txt`에 유지합니다. 동일 버전으로 개발 환경을 맞추려면 `python -m pip install -c constraints-ci.txt -r requirements-dev.txt`를 사용하세요.
 
 Linux x64 빌드 환경은 Ubuntu 22.04(glibc 2.35), ARM64는 Ubuntu 24.04(glibc 2.39)입니다. 특히 최신 PyQt6/Qt6 ARM64 wheel은 glibc 2.39 이상이 필요하므로 Debian 12 기반 ARM64 Crostini에서 해당 실행 파일의 동작을 보장하지 않습니다. Linux 터미널에서 `uname -m`과 `ldd --version`으로 환경을 확인하세요. Linux x64/ARM64 패키지의 X11 실행을 CI에서 검사하되 실제 ChromeOS 파일 앱과의 통합 검증은 별도입니다.
+
+Linux/Crostini에서 Qt의 `xcb` 플러그인 로딩이 실패하면 다음 시스템 라이브러리를 확인하세요.
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-shape0 libxcb-keysyms1 libxcb-icccm4
+```

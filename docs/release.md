@@ -108,3 +108,5 @@ PNG/JPEG/PDF Pillow 플러그인과 패키지 메타데이터를 PyInstaller에 
 - [ ] 최종 버전/변경 이력 확인 후 승인된 v* 태그 생성
 
 PR 빌드는 결과물을 Actions artifact로만 업로드하고 GitHub Release를 만들지 않습니다. 릴리즈 생성은 태그 push에만 실행됩니다. CI/빌드는 `constraints-ci.txt`를 공통 적용하되 PyInstaller는 6.x 범위를 사용하므로 완전한 재현 빌드는 아닙니다. Linux x64는 Ubuntu 22.04, ARM64는 Ubuntu 24.04 기반으로 검증하며 이보다 오래된 glibc 및 실제 Crostini는 별도로 확인해야 합니다.
+
+Linux 패키징에서는 Qt xcb 플러그인이 사용하는 `libxcb-shape0`, `libxcb-keysyms1`, `libxcb-icccm4`를 포함한 시스템 의존성을 빌드 전에 설치하고 Xvfb에서 GUI 실행을 검사합니다.
