@@ -51,16 +51,36 @@ jobs:
         timeout-minutes: 3
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests/test_service.py tests/test_multiple_documents.py tests/test_settings.py tests/test_platform_setup.py tests/test_dependencies.py tests/test_install_guide.py
+        run: python -m pytest -q tests/test_service.py tests/test_multiple_documents.py tests/test_settings.py tests/test_platform_setup.py tests/test_dependencies.py tests/test_install_guide.py tests/test_preview.py
       - name: Windows 빌드
         if: runner.os == 'Windows'
-        run: python -m PyInstaller --noconfirm --clean --windowed --name PDF-Helper --onefile main.py
+        run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --windowed --name PDF-Helper --onefile main.py
       - name: macOS 빌드
         if: runner.os == 'macOS'
-        run: python -m PyInstaller --noconfirm --clean --windowed --name PDF-Helper main.py
+        run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --windowed --name PDF-Helper main.py
       - name: Linux 빌드
         if: runner.os == 'Linux'
-        run: python -m PyInstaller --noconfirm --clean --onefile --name PDF-Helper main.py
+        run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --onefile --name PDF-Helper main.py
+      - name: Windows 패키지 PDFium 실행 검사
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath "dist/PDF-Helper.exe" -ArgumentList "--preview-smoke-test" -Wait -PassThru
+          if ($process.ExitCode -ne 0) { exit $process.ExitCode }
+      - name: macOS 패키지 PDFium 실행 검사
+        if: runner.os == 'macOS'
+        run: dist/PDF-Helper.app/Contents/MacOS/PDF-Helper --preview-smoke-test
+      - name: Linux 패키지 PDFium 실행 검사
+        if: runner.os == 'Linux'
+        run: dist/PDF-Helper --preview-smoke-test
+      - name: PDFium 라이선스 수집
+        run: python scripts/collect_preview_licenses.py dist/PDFium-LICENSES.zip
+      - name: PDFium 라이선스 업로드
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-licenses
+          path: dist/PDFium-LICENSES.zip
+          if-no-files-found: error
       - name: Windows/Linux 결과 업로드
         if: runner.os != 'macOS'
         uses: actions/upload-artifact@v4
@@ -96,6 +116,9 @@ jobs:
           cp release/pdf-helper-linux-arm64/PDF-Helper package/PDF-Helper-linux-arm64
           cp release/pdf-helper-macos-intel/PDF-Helper.zip package/PDF-Helper-macos-intel.zip
           cp release/pdf-helper-macos-arm64/PDF-Helper.zip package/PDF-Helper-macos-arm64.zip
+          for platform in windows-x64 macos-intel macos-arm64 linux-x64 linux-arm64; do
+            cp "release/pdf-helper-${platform}-licenses/PDFium-LICENSES.zip" "package/PDFium-LICENSES-${platform}.zip"
+          done
           chmod +x package/PDF-Helper-linux-*
       - name: GitHub Release 업로드
         env:
