@@ -9,7 +9,10 @@ from PyQt6.QtWidgets import (
     QScrollArea, QVBoxLayout, QWidget,
 )
 
-from .preview import PreviewPasswordRequired, PreviewPage, format_file_size, render_pdf_page
+from .preview import PreviewPasswordRequired, PreviewPage, format_file_size, render_pdf_page, render_image_page
+from .image_conversion import IMAGE_SUFFIXES
+
+PREVIEW_SUFFIXES = IMAGE_SUFFIXES | {".pdf"}
 
 
 class _PreviewSignals(QObject):
@@ -25,7 +28,10 @@ class _PreviewTask(QRunnable):
 
     def run(self):
         try:
-            result = render_pdf_page(self.path, self.index, self.password)
+            if Path(self.path).suffix.lower() in IMAGE_SUFFIXES:
+                result = render_image_page(self.path)
+            else:
+                result = render_pdf_page(self.path, self.index, self.password)
         except PreviewPasswordRequired:
             self.signals.completed.emit(self.request_id, None, "password")
         except Exception:
@@ -60,7 +66,7 @@ class PdfPreviewPanel(QWidget):
         self._debounce.timeout.connect(self._launch)
 
         layout = QVBoxLayout(self)
-        self.info = QLabel("PDF 파일을 선택하세요.")
+        self.info = QLabel("PDF 또는 이미지 파일을 선택하세요.")
         self.info.setWordWrap(True)
         layout.addWidget(self.info)
         self.scroll = QScrollArea()
@@ -113,8 +119,8 @@ class PdfPreviewPanel(QWidget):
         self._clear_image()
         self.unlock.hide()
         if not path:
-            self.info.setText("PDF 파일을 선택하세요.")
-        elif Path(path).suffix.lower() != ".pdf":
+            self.info.setText("PDF 또는 이미지 파일을 선택하세요.")
+        elif Path(path).suffix.lower() not in PREVIEW_SUFFIXES:
             self.info.setText("Word 문서 미리보기는 아직 지원하지 않습니다.")
         else:
             self._schedule()
@@ -170,10 +176,10 @@ class PdfPreviewPanel(QWidget):
 
     def resume(self):
         self._suspended = False
-        if self._path and Path(self._path).suffix.lower() == ".pdf":
+        if self._path and Path(self._path).suffix.lower() in PREVIEW_SUFFIXES:
             self._schedule()
         else:
-            self.info.setText("PDF 파일을 선택하세요." if not self._path else
+            self.info.setText("PDF 또는 이미지 파일을 선택하세요." if not self._path else
                               "Word 문서 미리보기는 아직 지원하지 않습니다.")
 
     def _invalidate(self):
@@ -182,7 +188,7 @@ class PdfPreviewPanel(QWidget):
         self._debounce.stop()
 
     def _schedule(self):
-        if not self._path or Path(self._path).suffix.lower() != ".pdf":
+        if not self._path or Path(self._path).suffix.lower() not in PREVIEW_SUFFIXES:
             return
         self._request_id += 1
         self._pending = True
@@ -224,9 +230,16 @@ class PdfPreviewPanel(QWidget):
                     self._passwords[self._path] = self._candidate
                 self._image = QImage(result.pixels, result.width, result.height, result.stride,
                                      QImage.Format.Format_RGB888).copy()
-                self.info.setText(f"{Path(self._path).name}\n{result.page_count}페이지 · {format_file_size(result.size_bytes)}")
-                self.document_info.emit(self._path, result.page_count,
-                                        "암호 확인 완료" if self._candidate else "열람 가능")
+                if result.image_size is not None:
+                    width, height = result.image_size
+                    self.info.setText(
+                        f"{Path(self._path).name}\n{width} × {height}px · A4 1페이지 · {format_file_size(result.size_bytes)}"
+                    )
+                    self.document_info.emit(self._path, 1, "이미지")
+                else:
+                    self.info.setText(f"{Path(self._path).name}\n{result.page_count}페이지 · {format_file_size(result.size_bytes)}")
+                    self.document_info.emit(self._path, result.page_count,
+                                            "암호 확인 완료" if self._candidate else "열람 가능")
                 self._update_display()
             self._update_controls()
         if self._pending and self.isVisible() and not self._suspended:

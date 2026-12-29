@@ -20,6 +20,7 @@ from .preview_panel import PdfPreviewPanel
 from .page_plan import PagePlan
 from .page_editor import PageEditorDialog
 from .merge_control import MergeControl, MergeProgress
+from .image_conversion import IMAGE_SUFFIXES
 
 
 class FileList(QListWidget):
@@ -53,6 +54,8 @@ class FileList(QListWidget):
                 details.append(f"병합 {len(plan.pages)}/{plan.source_count}페이지 · 편집")
             elif pages:
                 details.append(f"{pages}페이지")
+            elif path.suffix.lower() in IMAGE_SUFFIXES:
+                details.append("A4 1페이지 예정")
             info = " · " + " · ".join(details) if details else ""
             progress = item.data(Qt.ItemDataRole.UserRole + 5)
             task = f" · [{progress}]" if progress else ""
@@ -193,7 +196,7 @@ class FileList(QListWidget):
         record_event("FILES_ADD_FINISH", count=self.count(), skipped=len(skipped))
         if skipped:
             QTimer.singleShot(0, lambda items=list(skipped): QMessageBox.warning(
-                self, "지원하지 않는 파일", "PDF, DOC, DOCX 파일만 추가할 수 있습니다.\n" + "\n".join(items[:5])
+                self, "지원하지 않는 파일", "PDF, DOC, DOCX, PNG, JPG, JPEG 파일만 추가할 수 있습니다.\n" + "\n".join(items[:5])
             ))
 
     def paths(self) -> list[str]:
@@ -296,7 +299,7 @@ class PdfHelperWindow(QMainWindow):
         layout = QVBoxLayout(self.input_panel)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(10)
-        layout.addWidget(QLabel("PDF·Word 파일을 추가하세요. 목록 순서대로 합쳐집니다."))
+        layout.addWidget(QLabel("PDF·Word·이미지 파일을 추가하세요. 목록 순서대로 합쳐집니다."))
 
         tools = QHBoxLayout()
         self.add_button = QToolButton()
@@ -306,7 +309,9 @@ class PdfHelperWindow(QMainWindow):
         for title, filter_text in (
             ("PDF 추가", "PDF (*.pdf)"),
             ("Word 추가", "Word (*.doc *.docx)"),
-            ("PDF / Word 한 번에 추가", "문서 (*.pdf *.doc *.docx)"),
+            ("이미지 추가", "이미지 (*.png *.jpg *.jpeg *.PNG *.JPG *.JPEG)"),
+            ("PDF / Word / 이미지 한 번에 추가",
+             "지원 파일 (*.pdf *.doc *.docx *.png *.jpg *.jpeg *.PDF *.DOC *.DOCX *.PNG *.JPG *.JPEG)"),
         ):
             action = QAction(title, self)
             action.triggered.connect(lambda checked=False, f=filter_text: self._choose_files(f))
@@ -424,7 +429,7 @@ class PdfHelperWindow(QMainWindow):
         message.setWindowTitle(title)
         message.setText("Word 변환용 LibreOffice 설치 방법")
         message.setInformativeText((reason + "\n\n" if reason else "") + steps
-                                   + "\n\n설치하지 않아도 PDF끼리는 병합할 수 있습니다.")
+                                   + "\n\n설치하지 않아도 PDF와 이미지는 병합할 수 있습니다.")
         message.setStandardButtons(QMessageBox.StandardButton.Ok)
         message.exec()
 
@@ -435,12 +440,12 @@ class PdfHelperWindow(QMainWindow):
         record_event("DEPENDENCY_CHECK_START")
         if is_installed():
             record_event("DEPENDENCY_PRESENT")
-            self.status_label.setText("PDF·Word 파일을 사용할 수 있습니다.")
+            self.status_label.setText("PDF·Word·이미지 파일을 사용할 수 있습니다.")
             return
         command, method = install_command()
         record_event("DEPENDENCY_MISSING", automatic=command is not None)
         if command is None:
-            self.status_label.setText("PDF 병합 가능 · Word 변환은 설치 필요")
+            self.status_label.setText("PDF·이미지 병합 가능 · Word 변환은 설치 필요")
             self._show_install_guide(method)
             return
         title, steps = installation_guide()
@@ -455,7 +460,7 @@ class PdfHelperWindow(QMainWindow):
         )
         if answer != QMessageBox.StandardButton.Yes:
             record_event("INSTALL_DECLINED")
-            self.status_label.setText("PDF 병합 가능 · Word 변환은 설치 필요")
+            self.status_label.setText("PDF·이미지 병합 가능 · Word 변환은 설치 필요")
             self._show_install_guide()
             return
         record_event("INSTALL_APPROVED")
@@ -481,7 +486,7 @@ class PdfHelperWindow(QMainWindow):
 
     def _install_failed(self, reason):
         record_event("INSTALL_FAILED")
-        self.status_label.setText("LibreOffice 자동 설치 실패 · PDF끼리 병합 가능")
+        self.status_label.setText("LibreOffice 자동 설치 실패 · PDF·이미지 병합 가능")
         self._show_install_guide("자동 설치 실패: " + reason)
 
     def _clear_install_worker(self):
@@ -598,7 +603,7 @@ class PdfHelperWindow(QMainWindow):
         if paths:
             self.files.add_paths(paths)
         else:
-            QMessageBox.information(self, "클립보드", "복사된 PDF/Word 파일 경로가 없습니다. 파일 추가 메뉴를 사용하세요.")
+            QMessageBox.information(self, "클립보드", "복사된 PDF/Word/이미지 파일 경로가 없습니다. 파일 추가 메뉴를 사용하세요.")
 
     def dragEnterEvent(self, event):
         paths = FileList.extract_paths(event.mimeData())
@@ -740,6 +745,7 @@ class PdfHelperWindow(QMainWindow):
         phase = progress.phase
         states = {
             "converting": "Word 변환 중",
+            "converting_image": "이미지 PDF 변환 중",
             "reading": "PDF 읽는 중",
             "password": "비밀번호 입력 대기",
             "appending": "페이지 병합 중",
@@ -756,6 +762,7 @@ class PdfHelperWindow(QMainWindow):
         detail = {
             "validating": "입력 확인 중",
             "converting": "Word 변환 중",
+            "converting_image": "이미지 PDF 변환 중",
             "reading": "PDF 읽는 중",
             "password": "비밀번호 입력 대기",
             "appending": "페이지 병합 중",

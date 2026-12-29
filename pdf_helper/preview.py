@@ -25,6 +25,7 @@ class PreviewPage:
     stride: int
     pixels: bytes = field(repr=False)
     size_bytes: int = 0
+    image_size: tuple[int, int] | None = None
 
 
 def format_file_size(size: int) -> str:
@@ -76,3 +77,24 @@ def render_pdf_page(path: str | Path, page_index: int = 0,
                 page.close()
         finally:
             document.close()
+
+
+def render_image_page(path: str | Path) -> PreviewPage:
+    """이미지의 A4 배치 결과를 기존 미리보기 크기 제한 안에서 표시한다."""
+    from PIL import Image
+    from .image_conversion import a4_layout, open_image
+
+    source = Path(path)
+    with open_image(source) as rgb:
+        original_size = rgb.size
+        page_w, page_h, draw_w, draw_h, _, _ = a4_layout(*rgb.size)
+        scale = min(MAX_EDGE / max(page_w, page_h),
+                    math.sqrt(MAX_PIXELS / page_w / page_h))
+        width, height = round(page_w * scale), round(page_h * scale)
+        draw_size = (max(1, round(draw_w * scale)), max(1, round(draw_h * scale)))
+        with rgb.resize(draw_size, Image.Resampling.LANCZOS) as resized:
+            with Image.new("RGB", (width, height), "white") as canvas:
+                canvas.paste(resized, ((width - resized.width) // 2,
+                                      (height - resized.height) // 2))
+                return PreviewPage(0, 1, width, height, width * 3, canvas.tobytes(),
+                                   source.stat().st_size, original_size)
