@@ -14,13 +14,22 @@ from pdf_helper.diagnostics import enable_diagnostics, install_qt_logging, event
 
 
 def preview_smoke_test() -> int:
-    """패키지 내부 PDFium 네이티브 라이브러리의 실제 렌더링을 검사한다."""
+    """패키지의 AES, PDFium, 이미지 및 PDF 부가 기능을 검사한다."""
     import tempfile
+    # pypdf는 암호화 모듈 ImportError를 fallback으로 숨길 수 있으므로
+    # 패키지에서 네이티브 cryptography 로딩과 AES 연산부터 직접 확인한다.
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
     from pypdf import PdfWriter, PdfReader
     from PIL import Image
     from pdf_helper.preview import render_pdf_page, render_image_page
     from pdf_helper.service import merge_documents
     from pdf_helper.pdf_utilities import PdfOptions, split_destination
+
+    # AES-256 CBC 단일 블록의 고정 테스트 벡터. 실제 사용자 비밀번호와 무관하다.
+    encryptor = Cipher(algorithms.AES(bytes(32)), modes.CBC(bytes(16))).encryptor()
+    ciphertext = encryptor.update(bytes(16)) + encryptor.finalize()
+    if ciphertext != bytes.fromhex("dc95c078a2408989ad48a21492842087"):
+        raise RuntimeError("cryptography AES-256 패키지 실행 검사 실패")
 
     with tempfile.TemporaryDirectory(prefix="pdf-helper-smoke-") as directory:
         path = Path(directory) / "smoke.pdf"

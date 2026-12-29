@@ -7,6 +7,7 @@ from PyQt6.QtWidgets import QAbstractItemView, QListWidget, QListWidgetItem, QMe
 
 from .service import SUPPORTED_SUFFIXES
 from .diagnostics import event as record_event
+from .diagnostics import log_exception
 from .preview import format_file_size
 from .page_plan import PagePlan
 from .image_conversion import IMAGE_SUFFIXES

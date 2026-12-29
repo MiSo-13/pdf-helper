@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QListWidget
 from pdf_helper.window import PdfHelperWindow, FileList
 
 
@@ -54,3 +54,20 @@ def test_main_window_move_updates_numbering(app, tmp_path):
     window._remove_selected()
     assert window.files.item(0).text().startswith("1.  ")
     window.close()
+
+
+def test_internal_drop_preserves_original_exception(app, monkeypatch):
+    widget = FileList()
+    original_error = RuntimeError("internal drop failed")
+
+    def fail_drop(self, event):
+        raise original_error
+
+    monkeypatch.setattr(widget, "_external_files", lambda event: None)
+    monkeypatch.setattr(QListWidget, "dropEvent", fail_drop)
+    try:
+        with pytest.raises(RuntimeError) as exc:
+            widget.dropEvent(object())
+        assert exc.value is original_error
+    finally:
+        widget.close()
