@@ -91,7 +91,8 @@ def gui_smoke_test() -> int:
     if icon.isNull() or icon.pixmap(32, 32).isNull():
         raise RuntimeError("앱 아이콘 로딩 검사 실패")
     app.setWindowIcon(icon)
-    window = PdfHelperWindow()
+    # 설치 안내는 사용자 입력을 기다리는 모달이므로 패키지 검사는 실행하지 않는다.
+    window = PdfHelperWindow(check_dependencies_on_startup=False)
     try:
         window.show()
         app.processEvents()
@@ -100,6 +101,8 @@ def gui_smoke_test() -> int:
     finally:
         window.close()
         app.processEvents()
+    if window.isVisible():
+        raise RuntimeError("GUI 종료 검사 실패")
     return 0
 
 

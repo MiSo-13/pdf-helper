@@ -27,7 +27,7 @@ from .workers import MergeWorker, InstallWorker
 
 
 class PdfHelperWindow(QMainWindow):
-    def __init__(self):
+    def __init__(self, *, check_dependencies_on_startup: bool = True):
         super().__init__()
         record_event("MAIN_WINDOW_INIT_START")
         self.settings = SettingsStore()
@@ -229,7 +229,8 @@ class PdfHelperWindow(QMainWindow):
         self._dependency_timer = QTimer(self)
         self._dependency_timer.setSingleShot(True)
         self._dependency_timer.timeout.connect(self._check_dependencies)
-        self._dependency_timer.start(200)
+        if check_dependencies_on_startup:
+            self._dependency_timer.start(200)
         record_event("MAIN_WINDOW_INIT_FINISH")
 
     def _show_install_guide(self, reason: str = ""):

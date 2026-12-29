@@ -1,5 +1,8 @@
 """창 수명, 모달 및 작은 화면 부가 기능 회귀 검증."""
 import os
+from pathlib import Path
+import subprocess
+import sys
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
@@ -79,3 +82,44 @@ def test_utility_panel_collapses_without_losing_options(app, monkeypatch):
         assert "3p 분할" in window.utility_toggle.text()
     finally:
         window.close()
+
+
+def test_smoke_window_skips_startup_dependency_prompt(app, monkeypatch):
+    calls = []
+    monkeypatch.setattr(PdfHelperWindow, "_check_dependencies", lambda self: calls.append(True))
+    window = PdfHelperWindow(check_dependencies_on_startup=False)
+    try:
+        window.show()
+        QTest.qWait(350)
+        assert not window._dependency_timer.isActive()
+        assert calls == []
+        assert window.isVisible()
+    finally:
+        window.close()
+    assert not window.isVisible()
+
+
+def test_gui_smoke_test_does_not_prompt_on_slow_startup():
+    # 별도 프로세스에서 실제 smoke 진입점을 실행해 QApplication 수명 및
+    # 타이머(200ms)가 만료되는 느린 시작 상황을 검증한다.
+    source = """
+import main
+from PyQt6.QtTest import QTest
+
+calls = []
+
+class SlowWindow(main.PdfHelperWindow):
+    def _check_dependencies(self):
+        calls.append(True)
+
+    def show(self):
+        QTest.qWait(350)
+        super().show()
+
+main.PdfHelperWindow = SlowWindow
+assert main.gui_smoke_test() == 0
+assert not calls, "smoke test에서 설치 안내가 실행되었습니다"
+"""
+    subprocess.run([sys.executable, "-c", source], check=True, timeout=30,
+                   cwd=Path(__file__).resolve().parents[1],
+                   env={**os.environ, "QT_QPA_PLATFORM": "offscreen"})
