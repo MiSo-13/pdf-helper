@@ -47,3 +47,9 @@ PDFium 호출은 전역 Lock으로 직렬화한다. 작업 스레드는 RGB 바�
 - `conversion_process.py`: 사용자 작업 전용 LibreOffice 프로세스를 실행하며 0.2초 단위 communicate timeout으로 취소를 확인한다. POSIX는 새 세션의 프로세스 그룹을 정리하고 Windows는 살아 있는 실행 프로세스 트리의 종료를 시도한다. 기존 전용 LibreOffice 프로필 및 120초 제한을 유지한다.
 - `service.py`: 입력 검증, 파일 변환/읽기/암호 확인/추가, 결과 암호화/임시 저장 단계에서 체크포인트와 진행 이벤트를 제공한다. pypdf의 단일 호출 자체는 강제로 중단하지 않는다. 마지막 체크포인트 이후 취소 제어의 commit barrier를 통과해야 os.replace를 실행한다.
 - `window.py`: MergeWorker에서 queued signal로 진행 상태를 전달하고 GUI는 입력 영역만 잠근다. 취소 버튼은 직접 스레드 안전 제어 객체에 요청하며 Worker의 이벤트 루프에 의존하지 않는다. 진행률은 완료한 파일 수와 최종 저장 한 단계를 기준으로 계산한다.
+
+## 이미지 변환 설계
+
+- `image_conversion.py`: Pillow로 실제 PNG/JPEG 형식과 단일 프레임, 픽셀 상한을 검증하고 EXIF 방향/투명도를 처리한다. 출력은 자동 방향 A4 한 페이지이며 PNG RGB 데이터는 Flate 압축, JPEG는 품질 95 재인코딩으로 저장한다. pypdf의 이미지 XObject 등록에는 기존 버전 범위의 _add_object를 사용하므로 회귀 테스트로 보호한다.
+- `preview.py`, `preview_panel.py`: 선택된 이미지의 축소된 A4 배치 결과를 비동기 표시한다. PDF 페이지 편집은 PDF에만 활성화한다.
+- `service.py`: 문서별 임시 폴더에 변환하고 기존 병합 및 협력적 취소 흐름을 유지한다. 이미지 디코딩/압축은 라이브러리 호출이 반환된 이후 취소를 확인한다.

@@ -92,3 +92,7 @@ GitHub → Actions → **다중 운영체제 빌드** → **Run workflow** → �
 ## PDFium 미리보기 패키징
 
 PyInstaller 빌드에 pypdfium2 및 pypdfium2_raw의 네이티브 라이브러리와 패키지 메타데이터를 포함합니다. 각 OS에서 실행 파일의 `--preview-smoke-test` 옵션으로 실제 PDF 렌더링을 검사합니다. 릴리즈에는 플랫폼별 `PDFium-LICENSES-<platform>.zip`을 함께 첨부하며, 이는 해당 환경에 설치된 wheel의 라이선스 파일입니다. 로컬 빌드 배포 시 `python scripts/collect_preview_licenses.py dist/PDFium-LICENSES.zip`으로 고지를 함께 생성하세요. ChromeOS는 기존 Crostini Linux x64/ARM64 방식이며 실제 장치의 glibc/Qt 호환성은 별도 확인이 필요합니다.
+
+## Pillow 이미지 변환 패키징
+
+PNG/JPEG/PDF Pillow 플러그인과 패키지 메타데이터를 PyInstaller에 포함합니다. 기존 `--preview-smoke-test`는 PNG/JPEG 미리보기, 이미지 혼합 PDF 생성 및 PDFium 렌더링까지 검사합니다. 기존 이름의 `PDFium-LICENSES-<platform>.zip`에는 설치된 Pillow wheel의 라이선스 파일도 함께 포함합니다. 실제 ChromeOS 장치와 Windows/macOS의 배포 실행 검증은 별도로 필요합니다.
