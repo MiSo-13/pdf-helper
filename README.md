@@ -2,9 +2,11 @@
 
 PDF, Word 문서와 이미지를 하나의 PDF로 합치고 편집하는 데스크톱 프로그램입니다. 파일은 PC에서 처리하며 서버에 업로드하지 않습니다.
 
+Free, offline PDF merger, splitter and editor for Windows, macOS, Linux and ChromeOS (Crostini).
+
 [다운로드](https://github.com/MiSo-13/pdf-helper/releases) · [설치 및 실행](docs/install.md) · [사용 방법](docs/user-guide.md) · [변경 이력](CHANGELOG.md)
 
-> 현재 공개 버전은 v1.0.1입니다. 아래 기능은 개발 중인 v2.0.0 기준입니다.
+> 사용 안내는 v2.0.0 기준입니다. 최신 공개 버전은 [다운로드 페이지](https://github.com/MiSo-13/pdf-helper/releases/latest)에서 확인하세요.
 
 ## 주요 기능
 
@@ -41,6 +43,10 @@ ChromeOS에서는 Linux 개발 환경(Crostini)을 활성화하고 CPU에 맞는
 원본 파일은 수정하지 않습니다. 입력 PDF에 열람 비밀번호가 설정되어 있다면 기존 비밀번호가 필요합니다.
 
 자세한 사용법과 오류 해결 방법은 [사용자 가이드](docs/user-guide.md)를 참고하세요.
+
+## 라이선스
+
+[GNU GPL v3.0](LICENSE) · 무료 사용 및 GPL 조건에 따른 수정·재배포 가능
 
 ## 개발 및 배포
 
