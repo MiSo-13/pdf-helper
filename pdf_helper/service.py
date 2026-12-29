@@ -124,6 +124,7 @@ def merge_documents(
     *,
     request_password: PasswordRequest | None = None,
     report_status: PdfStatus | None = None,
+    known_passwords: Sequence[str] = (),
 ) -> int:
     """PDF/Word를 순서대로 병합한다. 입력 암호는 이번 작업에서만 재사용한다."""
     if not inputs:
@@ -143,7 +144,7 @@ def merge_documents(
             raise FileNotFoundError(f"파일이 없습니다: {source}")
 
     writer = PdfWriter()
-    cached_passwords: list[str] = []
+    cached_passwords: list[str] = list(dict.fromkeys(value for value in known_passwords if value))
     try:
         with tempfile.TemporaryDirectory(prefix="pdf-helper-") as tmp:
             # Word별 작업 폴더를 분리해 같은 파일명도 결과가 충돌하지 않도록 한다.
