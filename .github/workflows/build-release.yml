@@ -51,7 +51,7 @@ jobs:
         timeout-minutes: 3
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests/test_service.py tests/test_multiple_documents.py tests/test_settings.py tests/test_platform_setup.py tests/test_dependencies.py tests/test_install_guide.py tests/test_preview.py tests/test_page_plan.py tests/test_merge_control.py
+        run: python -m pytest -q tests/test_service.py tests/test_multiple_documents.py tests/test_settings.py tests/test_platform_setup.py tests/test_dependencies.py tests/test_install_guide.py tests/test_preview.py tests/test_page_plan.py tests/test_merge_control.py tests/test_image_conversion.py
       - name: Windows 빌드
         if: runner.os == 'Windows'
         run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --windowed --name PDF-Helper --onefile main.py
