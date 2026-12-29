@@ -65,7 +65,10 @@ def test_image_clipboard_and_preview_selection(app, tmp_path, monkeypatch):
     window = PdfHelperWindow()
     try:
         window.show()
+        window.activateWindow()
+        app.processEvents()
         window.files.setFocus()
+        wait_for(lambda: window.isActiveWindow() and window.files.hasFocus())
         mime = QMimeData()
         mime.setUrls([QUrl.fromLocalFile(str(first)), QUrl.fromLocalFile(str(second))])
         QApplication.clipboard().setMimeData(mime)
