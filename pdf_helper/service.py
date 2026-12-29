@@ -7,9 +7,11 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from pypdf import PdfReader, PdfWriter
+
+from .page_plan import PagePlan, file_signature
 
 SUPPORTED_SUFFIXES = frozenset({".pdf", ".doc", ".docx"})
 PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -125,6 +127,7 @@ def merge_documents(
     request_password: PasswordRequest | None = None,
     report_status: PdfStatus | None = None,
     known_passwords: Sequence[str] = (),
+    page_plans: Mapping[str | Path, PagePlan] | None = None,
 ) -> int:
     """PDF/Word를 순서대로 병합한다. 입력 암호는 이번 작업에서만 재사용한다."""
     if not inputs:
@@ -143,6 +146,13 @@ def merge_documents(
         if not source.is_file():
             raise FileNotFoundError(f"파일이 없습니다: {source}")
 
+    plans = {Path(path).expanduser().resolve(): plan for path, plan in (page_plans or {}).items()}
+    for source, plan in plans.items():
+        if source not in sources or source.suffix.lower() != ".pdf":
+            raise ValueError("페이지 편집은 병합 목록의 PDF에만 적용할 수 있습니다.")
+        if file_signature(source) != plan.signature:
+            raise ValueError(f"편집 이후 원본 PDF가 변경되었습니다. 페이지를 다시 편집하세요: {source.name}")
+
     writer = PdfWriter()
     cached_passwords: list[str] = list(dict.fromkeys(value for value in known_passwords if value))
     try:
@@ -157,7 +167,18 @@ def merge_documents(
                 reader = _open_input_pdf(
                     target, source, cached_passwords, request_password, report_status
                 )
-                writer.append(reader)
+                plan = plans.get(source)
+                if plan is None:
+                    writer.append(reader)
+                else:
+                    if len(reader.pages) != plan.source_count or file_signature(source) != plan.signature:
+                        raise ValueError(f"편집 이후 원본 PDF가 변경되었습니다. 페이지를 다시 편집하세요: {source.name}")
+                    start = len(writer.pages)
+                    # pypdf의 append를 이용해 선택 페이지와 연결된 문서 구조를 유지한다.
+                    writer.append(reader, pages=[page.index for page in plan.pages])
+                    for offset, page in enumerate(plan.pages):
+                        if page.rotation:
+                            writer.pages[start + offset].rotate(page.rotation)
             page_count = len(writer.pages)
             if not page_count:
                 raise ValueError("병합할 PDF 페이지가 없습니다.")
