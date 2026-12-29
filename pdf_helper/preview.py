@@ -85,9 +85,8 @@ def render_image_page(path: str | Path) -> PreviewPage:
     from .image_conversion import a4_layout, open_image
 
     source = Path(path)
-    with open_image(source) as rgb:
-        original_size = rgb.size
-        page_w, page_h, draw_w, draw_h, _, _ = a4_layout(*rgb.size)
+    with open_image(source, max_edge=MAX_EDGE) as (rgb, original_size):
+        page_w, page_h, draw_w, draw_h, _, _ = a4_layout(*original_size)
         scale = min(MAX_EDGE / max(page_w, page_h),
                     math.sqrt(MAX_PIXELS / page_w / page_h))
         width, height = round(page_w * scale), round(page_h * scale)

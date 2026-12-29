@@ -23,7 +23,7 @@ A4_HEIGHT = 841.88976378
 
 
 @contextmanager
-def open_image(path: str | Path) -> Iterator[Image.Image]:
+def open_image(path: str | Path, max_edge: int = MAX_PDF_EDGE) -> Iterator[tuple[Image.Image, tuple[int, int]]]:
     """실제 포맷 및 크기를 검증하고 EXIF 방향을 적용한 RGB 이미지를 반환한다."""
     source = Path(path)
     if source.suffix.lower() not in IMAGE_SUFFIXES:
@@ -39,21 +39,31 @@ def open_image(path: str | Path) -> Iterator[Image.Image]:
                 raise ValueError(f"이미지 크기가 허용 범위를 초과했습니다: {source.name}")
             if getattr(original, "n_frames", 1) != 1:
                 raise ValueError(f"여러 프레임 이미지(APNG)는 지원하지 않습니다: {source.name}")
-            oriented = ImageOps.exif_transpose(original)
+            # 먼저 디코딩/축소하고 EXIF 방향을 보정해 큰 RGB/RGBA 복사본 수를 줄인다.
+            orientation = original.getexif().get(274, 1)
+            source_size = (height, width) if orientation in (5, 6, 7, 8) else (width, height)
+            # 투명 팔레트 PNG는 RGBA로 변환해 리샘플링 시 투명도를 유지한다.
+            if original.mode in ("P", "PA", "LA") or "transparency" in original.info:
+                working = original.convert("RGBA")
+            else:
+                working = original
             try:
-                if "A" in oriented.getbands() or "transparency" in oriented.info:
-                    with oriented.convert("RGBA") as rgba:
+                working.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+                ImageOps.exif_transpose(working, in_place=True)
+                if "A" in working.getbands():
+                    with working.convert("RGBA") as rgba:
                         with rgba.getchannel("A") as alpha:
                             rgb = Image.new("RGB", rgba.size, "white")
                             rgb.paste(rgba, mask=alpha)
                 else:
-                    rgb = oriented.convert("RGB")
+                    rgb = working.convert("RGB")
                 try:
-                    yield rgb
+                    yield rgb, source_size
                 finally:
                     rgb.close()
             finally:
-                oriented.close()
+                if working is not original:
+                    working.close()
     except (UnidentifiedImageError, Image.DecompressionBombError, OSError) as exc:
         raise ValueError(f"이미지를 읽을 수 없습니다: {source.name}") from exc
 
@@ -78,12 +88,9 @@ def convert_image_to_pdf(source: Path, work_dir: Path, *,
     work_dir = Path(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
     output = work_dir / "image.pdf"
-    with open_image(source) as rgb:
+    with open_image(source) as (rgb, source_size):
         checkpoint()
-        # 약 300dpi A4에 해당하는 픽셀 상한. 작은 원본은 확대하지 않는다.
-        rgb.thumbnail((MAX_PDF_EDGE, MAX_PDF_EDGE), Image.Resampling.LANCZOS)
-        checkpoint()
-        page_w, page_h, draw_w, draw_h, x, y = a4_layout(*rgb.size)
+        page_w, page_h, draw_w, draw_h, x, y = a4_layout(*source_size)
         writer = PdfWriter()
         try:
             if source.suffix.lower() == ".png":
