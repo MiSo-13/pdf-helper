@@ -58,5 +58,14 @@ PDFium 호출은 전역 Lock으로 직렬화한다. 작업 스레드는 RGB 바�
 
 - `pdf_utilities.py`: 불변 PdfOptions, 회전/CropBox를 반영한 페이지 번호 오버레이, 콘텐츠 스트림 및 중복 객체 최적화, 분할 저장.
 - `service.py`: 선택된 입력 페이지를 병합한 뒤 전역 페이지 번호를 적용하고, 단일 저장 또는 분할 저장 경로를 선택한다. 입력 파일별 북마크는 append의 outline_item으로 추가한다.
-- 분할은 제한된 임시 작업 폴더에 중간 PDF를 작성하고, 각 분할 파일을 독립적으로 생성/암호화한 다음 목적지와 같은 파일시스템의 임시 디렉터리를 최종 디렉터리로 rename한다. 기존 대상 폴더를 검사하며 외부 프로세스가 빈 디렉터리를 동시에 생성하는 POSIX 경합은 피해야 한다. 취소 checkpoint와 commit barrier를 사용한다.
+- 분할은 제한된 임시 작업 폴더에 중간 PDF를 작성하고, 각 분할 파일을 독립적으로 생성/암호화한 다음 목적지와 같은 파일시스템의 임시 디렉터리를 최종 디렉터리로 rename한다. `output_publish.py`의 Linux renameat2(RENAME_NOREPLACE), macOS renamex_np(RENAME_EXCL), Windows no-replace rename으로 기존 대상과의 경합을 방지한다. 지원되지 않는 파일시스템에서는 덮어쓰기 방식으로 폴백하지 않는다. 취소 checkpoint와 commit barrier를 사용한다.
 - `window.py`: 부가 기능 체크박스 및 분할 단위 입력, 결과 폴더 안내, 기존 작업 스레드 및 취소 흐름 재사용. 원본 파일에 쓰지 않는다.
+
+## 릴리즈 안정화 구조
+
+- `file_list.py`: 파일 목록, MIME 파일 입력, 드래그 순서 및 편집 계획. 기존 `window.FileList` import를 유지한다.
+- `workers.py`: 병합/설치 작업 객체와 비밀번호 요청 및 진행 신호. `window.py`는 GUI 제어 및 작업 스레드 연결을 담당한다.
+- 입력 PDF는 append 후 또는 읽기/암호 처리 실패 시 PdfReader.close()로 자원을 해제한다.
+- 압축은 지원 버전의 인자명 차이를 확인하여 최신 API를 우선 사용한다.
+- 창 종료 시 의존성 확인 타이머를 중지하고 모달 중 설치 확인을 연기한다. 페이지 편집 중 종료/병합 요청은 거부한다.
+- CI 제약 파일로 핵심 버전을 고정하고 PR 패키징, X11 GUI smoke test와 핵심 기능 검사를 수행한다.

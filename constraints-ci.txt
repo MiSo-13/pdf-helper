@@ -1,0 +1,11 @@
+# PR #21 Linux CI에서 검증된 런타임/테스트 버전. 변경 시 CI와 패키지 검사 수행.
+# 소스 설치의 허용 버전 범위(requirements.txt)는 유지한다.
+PyQt6==6.12.2
+PyQt6-Qt6==6.12.1
+PyQt6-sip==13.13.2
+pypdf==6.21.4
+pypdfium2==5.16.1
+Pillow==12.3.0
+cryptography==51.0.1
+cffi==2.1.1
+pytest==9.2.0

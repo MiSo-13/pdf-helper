@@ -11,7 +11,7 @@ from pypdf import PdfReader, PdfWriter
 from pdf_helper.merge_control import MergeProgress
 from pdf_helper.settings import SettingsStore
 from pdf_helper.window import PdfHelperWindow
-from pdf_helper import window as window_module
+from pdf_helper import workers as worker_module
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +79,7 @@ def test_cancel_button_remains_enabled_and_worker_can_cancel(app, tmp_path, monk
             time.sleep(0.02)
         raise AssertionError("GUI 취소 요청이 전달되지 않았습니다.")
 
-    monkeypatch.setattr(window_module, "merge_documents", slow_merge)
+    monkeypatch.setattr(worker_module, "merge_documents", slow_merge)
     try:
         window.show()
         window._start_merge()

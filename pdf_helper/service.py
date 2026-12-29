@@ -92,41 +92,45 @@ def _open_input_pdf(
     """빈 열람 암호, 이번 병합에서 확인된 암호, 사용자 입력 순서로 확인한다."""
     checkpoint()
     reader = PdfReader(str(target), strict=False)
-    checkpoint()
-
-    def status(value: str) -> None:
-        if report_status is not None and source.suffix.lower() == ".pdf":
-            report_status(source, value)
-
-    if not reader.is_encrypted:
-        status("암호 없음")
-        return reader
-
-    if reader.decrypt(""):
-        status("열람 암호 없음 (암호화)")
-        return reader
-
-    status("비밀번호 필요")
-    for candidate in cached_passwords:
+    try:
         checkpoint()
-        if reader.decrypt(candidate):
+
+        def status(value: str) -> None:
+            if report_status is not None and source.suffix.lower() == ".pdf":
+                report_status(source, value)
+
+        if not reader.is_encrypted:
+            status("암호 없음")
             return reader
 
-    if request_password is None:
-        raise ValueError(f"입력 PDF 열람 비밀번호가 필요합니다: {source.name}")
-
-    retry = False
-    while True:
-        checkpoint()
-        candidate = request_password(source, retry)
-        checkpoint()
-        if candidate is None:
-            raise MergeCancelled("입력 PDF 비밀번호 입력을 취소했습니다.")
-        if candidate and reader.decrypt(candidate):
-            if candidate not in cached_passwords:
-                cached_passwords.append(candidate)
+        if reader.decrypt(""):
+            status("열람 암호 없음 (암호화)")
             return reader
-        retry = True
+
+        status("비밀번호 필요")
+        for candidate in cached_passwords:
+            checkpoint()
+            if reader.decrypt(candidate):
+                return reader
+
+        if request_password is None:
+            raise ValueError(f"입력 PDF 열람 비밀번호가 필요합니다: {source.name}")
+
+        retry = False
+        while True:
+            checkpoint()
+            candidate = request_password(source, retry)
+            checkpoint()
+            if candidate is None:
+                raise MergeCancelled("입력 PDF 비밀번호 입력을 취소했습니다.")
+            if candidate and reader.decrypt(candidate):
+                if candidate not in cached_passwords:
+                    cached_passwords.append(candidate)
+                return reader
+            retry = True
+    except BaseException:
+        reader.close()
+        raise
 
 
 def merge_documents(
@@ -223,24 +227,27 @@ def merge_documents(
                     target, source, cached_passwords,
                     ask_password if request_password is not None else None, report_status, checkpoint,
                 )
-                checkpoint()
-                progress("appending", index, source)
-                checkpoint()
-                plan = plans.get(source)
-                start = len(writer.pages)
-                title = source.stem if options.bookmarks else None
-                if plan is None:
-                    writer.append(reader, outline_item=title) if title else writer.append(reader)
-                else:
-                    if len(reader.pages) != plan.source_count or file_signature(source) != plan.signature:
-                        raise ValueError(f"편집 이후 원본 PDF가 변경되었습니다. 페이지를 다시 편집하세요: {source.name}")
+                try:
+                    checkpoint()
+                    progress("appending", index, source)
+                    checkpoint()
+                    plan = plans.get(source)
                     start = len(writer.pages)
-                    # pypdf의 append를 이용해 선택 페이지와 연결된 문서 구조를 유지한다.
-                    writer.append(reader, pages=[page.index for page in plan.pages], outline_item=title)
-                    for offset, page in enumerate(plan.pages):
-                        checkpoint()
-                        if page.rotation:
-                            writer.pages[start + offset].rotate(page.rotation)
+                    title = source.stem if options.bookmarks else None
+                    if plan is None:
+                        writer.append(reader, outline_item=title) if title else writer.append(reader)
+                    else:
+                        if len(reader.pages) != plan.source_count or file_signature(source) != plan.signature:
+                            raise ValueError(f"편집 이후 원본 PDF가 변경되었습니다. 페이지를 다시 편집하세요: {source.name}")
+                        start = len(writer.pages)
+                        # pypdf의 append를 이용해 선택 페이지와 연결된 문서 구조를 유지한다.
+                        writer.append(reader, pages=[page.index for page in plan.pages], outline_item=title)
+                        for offset, page in enumerate(plan.pages):
+                            checkpoint()
+                            if page.rotation:
+                                writer.pages[start + offset].rotate(page.rotation)
+                finally:
+                    reader.close()
                 checkpoint()
                 completed += 1
                 pages = len(writer.pages)

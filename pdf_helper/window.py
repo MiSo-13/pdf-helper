@@ -2,278 +2,27 @@
 from __future__ import annotations
 
 from pathlib import Path
-from PyQt6.QtCore import QObject, QThread, Qt, QTimer, QEvent, pyqtSignal, pyqtSlot
+from PyQt6.QtCore import QThread, Qt, QTimer, QEvent, pyqtSlot
 from PyQt6.QtGui import QAction, QGuiApplication
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QInputDialog,
-    QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QToolButton,
+    QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QInputDialog,
+    QMainWindow, QMenu, QMessageBox, QPushButton, QToolButton,
     QVBoxLayout, QWidget, QApplication, QSplitter, QDialog, QProgressBar, QSpinBox, QGroupBox,
 )
 
-from .service import SUPPORTED_SUFFIXES, MergeCancelled, generate_password, merge_documents
-from .dependencies import install_command, install_libreoffice, is_installed
+from .service import generate_password
+from .dependencies import install_command, is_installed
 from .install_guide import installation_guide
-from .diagnostics import event as record_event, log_exception
+from .diagnostics import event as record_event
 from .settings import SettingsStore
-from .preview import format_file_size
 from .preview_panel import PdfPreviewPanel
-from .page_plan import PagePlan
 from .page_editor import PageEditorDialog
 from .merge_control import MergeControl, MergeProgress
 from .pdf_utilities import PdfOptions, split_destination
-from .image_conversion import IMAGE_SUFFIXES
 
 
-class FileList(QListWidget):
-    """외부 파일 드롭과 목록 내부 드래그 순서 변경을 동시에 허용한다."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setAcceptDrops(True)
-        self.viewport().setAcceptDrops(True)
-        self.setDragEnabled(True)
-        self.setDragDropMode(QAbstractItemView.DragDropMode.DragDrop)
-        self.setDefaultDropAction(Qt.DropAction.MoveAction)
-        self.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        self.setAlternatingRowColors(True)
-        self.setDropIndicatorShown(True)
-        self.setAcceptDrops(True)
-
-    def renumber(self, row: int | None = None):
-        """파일 목록의 현재 행 번호를 병합 순서로 표시한다."""
-        for index in range(self.count()) if row is None else (row,):
-            item = self.item(index)
-            path = Path(item.data(Qt.ItemDataRole.UserRole))
-            status = item.data(Qt.ItemDataRole.UserRole + 1)
-            suffix = f" · {status or '암호 확인 전'}" if path.suffix.lower() == ".pdf" else ""
-            size = item.data(Qt.ItemDataRole.UserRole + 2)
-            pages = item.data(Qt.ItemDataRole.UserRole + 3)
-            details = [format_file_size(size)] if size is not None else []
-            plan_data = item.data(Qt.ItemDataRole.UserRole + 4)
-            if plan_data is not None:
-                plan = PagePlan.from_data(plan_data)
-                details.append(f"병합 {len(plan.pages)}/{plan.source_count}페이지 · 편집")
-            elif pages:
-                details.append(f"{pages}페이지")
-            elif path.suffix.lower() in IMAGE_SUFFIXES:
-                details.append("A4 1페이지 예정")
-            info = " · " + " · ".join(details) if details else ""
-            progress = item.data(Qt.ItemDataRole.UserRole + 5)
-            task = f" · [{progress}]" if progress else ""
-            item.setText(f"{index + 1}.  {path.name}  ({path.suffix[1:].upper()}){info}{suffix}{task}")
-
-    def reset_merge_states(self):
-        for index in range(self.count()):
-            self.item(index).setData(Qt.ItemDataRole.UserRole + 5, "대기")
-        self.renumber()
-
-    def set_merge_state(self, row: int, status: str):
-        if 0 <= row < self.count():
-            self.item(row).setData(Qt.ItemDataRole.UserRole + 5, status)
-            self.renumber(row)
-
-    def finish_merge_states(self, active: int | None, outcome: str):
-        for index in range(self.count()):
-            item = self.item(index)
-            state = item.data(Qt.ItemDataRole.UserRole + 5)
-            if state != "처리 완료":
-                item.setData(Qt.ItemDataRole.UserRole + 5, outcome if index == active else "미처리")
-        self.renumber()
-
-    def page_plan(self, item) -> PagePlan | None:
-        data = item.data(Qt.ItemDataRole.UserRole + 4)
-        return PagePlan.from_data(data) if data is not None else None
-
-    def set_page_plan(self, item, plan: PagePlan):
-        item.setData(Qt.ItemDataRole.UserRole + 4, None if plan.is_original else plan.to_data())
-        self.renumber()
-
-    def page_plans(self) -> dict[str, PagePlan]:
-        result = {}
-        for index in range(self.count()):
-            item = self.item(index)
-            plan = self.page_plan(item)
-            if plan is not None:
-                result[item.data(Qt.ItemDataRole.UserRole)] = plan
-        return result
-
-    def set_document_info(self, path: str, count: int, status: str):
-        for index in range(self.count()):
-            item = self.item(index)
-            if item.data(Qt.ItemDataRole.UserRole) == path:
-                item.setData(Qt.ItemDataRole.UserRole + 3, count or None)
-                item.setData(Qt.ItemDataRole.UserRole + 1, status)
-        self.renumber()
-
-    def set_pdf_status(self, path: str, status: str):
-        for index in range(self.count()):
-            item = self.item(index)
-            if item.data(Qt.ItemDataRole.UserRole) == path:
-                item.setData(Qt.ItemDataRole.UserRole + 1, status)
-        self.renumber()
-
-    def reset_pdf_statuses(self):
-        for index in range(self.count()):
-            self.item(index).setData(Qt.ItemDataRole.UserRole + 1, None)
-        self.renumber()
-
-    def _external_files(self, event):
-        # 내부 드래그는 반드시 Qt의 InternalMove 경로에 위임한다.
-        if event.source() is self:
-            return None
-        return self.extract_paths(event.mimeData())
-
-    @staticmethod
-    def extract_paths(mime):
-        # X11 파일 관리자는 text/uri-list 이외의 MIME으로 경로를 전달하기도 한다.
-        if mime.hasUrls():
-            paths = [str(Path(url.toLocalFile())) for url in mime.urls() if url.isLocalFile()]
-            if paths:
-                return paths
-        if mime.hasText():
-            from PyQt6.QtCore import QUrl
-            urls = [QUrl(line.strip()) for line in mime.text().splitlines() if line.strip().startswith("file://")]
-            paths = [str(Path(url.toLocalFile())) for url in urls if url.isLocalFile()]
-            if paths:
-                return paths
-        return None
-
-    def dragEnterEvent(self, event):
-        record_event("DRAG_ENTER", source_internal=event.source() is self,
-                     urls=event.mimeData().hasUrls(), formats=",".join(event.mimeData().formats())[:200])
-        if self._external_files(event) is not None:
-            event.acceptProposedAction()
-        else:
-            super().dragEnterEvent(event)
-
-    def dragMoveEvent(self, event):
-        if self._external_files(event) is not None:
-            event.acceptProposedAction()
-        else:
-            super().dragMoveEvent(event)
-
-    def dropEvent(self, event):
-        paths = self._external_files(event)
-        record_event("DROP_RECEIVED", kind="internal" if paths is None else "external", count=len(paths or []))
-        if paths is None:
-            try:
-                super().dropEvent(event)
-            except Exception:
-                log_exception("internal_drop")
-                raise
-            QTimer.singleShot(0, self.renumber)
-            record_event("INTERNAL_DROP_FINISHED", count=self.count())
-            return
-        event.acceptProposedAction()
-        # Qt의 dropEvent 도중 model을 직접 변경하지 않고 이벤트 이후 처리한다.
-        QTimer.singleShot(0, lambda selected=list(paths): self.add_paths(selected))
-
-    def add_paths(self, paths):
-        if not self.isEnabled():
-            return
-        record_event("FILES_ADD_START", requested=len(paths), current=self.count())
-        existing = {self.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.count())}
-        skipped = []
-        for raw in paths:
-            path = Path(raw).expanduser().resolve()
-            if not path.is_file() or path.suffix.lower() not in SUPPORTED_SUFFIXES:
-                skipped.append(str(raw))
-                continue
-            if str(path) in existing:
-                continue
-            from PyQt6.QtWidgets import QListWidgetItem
-            item = QListWidgetItem(f"{path.name}  ({path.suffix.lower()[1:].upper()})")
-            item.setData(Qt.ItemDataRole.UserRole, str(path))
-            try:
-                item.setData(Qt.ItemDataRole.UserRole + 2, path.stat().st_size)
-            except OSError:
-                pass
-            item.setToolTip(str(path))
-            self.addItem(item)
-            existing.add(str(path))
-        self.renumber()
-        if self.count() and self.currentRow() < 0:
-            self.setCurrentRow(0)
-        record_event("FILES_ADD_FINISH", count=self.count(), skipped=len(skipped))
-        if skipped:
-            QTimer.singleShot(0, lambda items=list(skipped): QMessageBox.warning(
-                self, "지원하지 않는 파일", "PDF, DOC, DOCX, PNG, JPG, JPEG 파일만 추가할 수 있습니다.\n" + "\n".join(items[:5])
-            ))
-
-    def paths(self) -> list[str]:
-        return [self.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.count())]
-
-
-class MergeWorker(QObject):
-    finished = pyqtSignal(int)
-    failed = pyqtSignal(str)
-    cancelled = pyqtSignal()
-    password_requested = pyqtSignal(object)
-    pdf_status_changed = pyqtSignal(str, str)
-    progress_changed = pyqtSignal(object)
-
-    def __init__(self, inputs: list[str], output: str, password: str | None,
-                 known_passwords: tuple[str, ...] = (), page_plans: dict[str, PagePlan] | None = None,
-                 control: MergeControl | None = None, options: PdfOptions | None = None):
-        super().__init__()
-        self.inputs, self.output, self.password = inputs, output, password
-        self.known_passwords = known_passwords
-        self.page_plans = dict(page_plans or {})
-        self.control = control if control is not None else MergeControl()
-        self.options = options or PdfOptions()
-
-    def _request_password(self, path: Path, retry: bool) -> str | None:
-        # BlockingQueuedConnection으로 GUI 스레드에서 입력을 받고 작업 스레드만 대기한다.
-        request = {"path": path, "retry": retry, "password": None}
-        self.password_requested.emit(request)
-        return request.pop("password", None)
-
-    @pyqtSlot()
-    def run(self):
-        record_event("MERGE_WORKER_START", count=len(self.inputs), encrypted=self.password is not None)
-        try:
-            pages = merge_documents(
-                self.inputs, self.output, self.password,
-                request_password=self._request_password,
-                known_passwords=self.known_passwords,
-                page_plans=self.page_plans,
-                control=self.control,
-                options=self.options,
-                report_progress=self.progress_changed.emit,
-                report_status=lambda path, status: self.pdf_status_changed.emit(str(path), status),
-            )
-        except MergeCancelled:
-            record_event("MERGE_CANCELLED")
-            self.cancelled.emit()
-        except Exception as exc:
-            log_exception("merge_worker")
-            self.failed.emit(str(exc))
-        else:
-            record_event("MERGE_WORKER_DONE", pages=pages)
-            self.finished.emit(pages)
-        finally:
-            self.password = None
-            self.known_passwords = ()
-
-
-class InstallWorker(QObject):
-    finished = pyqtSignal()
-    failed = pyqtSignal(str)
-
-    def __init__(self, command):
-        super().__init__()
-        self.command = command
-
-    def run(self):
-        record_event("INSTALL_WORKER_START")
-        try:
-            install_libreoffice(self.command)
-        except Exception as exc:
-            log_exception("install_worker")
-            self.failed.emit(str(exc))
-        else:
-            record_event("INSTALL_WORKER_DONE")
-            self.finished.emit()
+from .file_list import FileList
+from .workers import MergeWorker, InstallWorker
 
 
 class PdfHelperWindow(QMainWindow):
@@ -283,13 +32,17 @@ class PdfHelperWindow(QMainWindow):
         self.settings = SettingsStore()
         self.setWindowTitle("PDF Helper")
         QApplication.instance().installEventFilter(self)
-        self.resize(1000, 650)
+        screen = QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen else None
+        self.resize(min(1000, available.width()) if available else 1000,
+                    min(650, available.height()) if available else 650)
         self.thread = None
         self.worker = None
         self.install_thread = None
         self.install_worker = None
         self._dependency_check_pending = False
         self._editing_pages = False
+        self._closed = False
         self._merge_control: MergeControl | None = None
         self._active_merge_index: int | None = None
         self._cancel_pending = False
@@ -406,7 +159,13 @@ class PdfHelperWindow(QMainWindow):
         self.encrypt_checkbox.toggled.connect(self._toggle_password)
         self.generate_button.click()
 
-        utilities = QGroupBox("PDF 부가 기능")
+        self.utility_toggle = QToolButton()
+        self.utility_toggle.setCheckable(True)
+        self.utility_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.utility_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.utility_toggle.setText("PDF 부가 기능")
+        layout.addWidget(self.utility_toggle)
+        utilities = QGroupBox("결과 PDF 옵션")
         utilities_layout = QVBoxLayout(utilities)
         options_row = QHBoxLayout()
         self.compress_checkbox = QCheckBox("무손실 용량 최적화")
@@ -437,6 +196,17 @@ class PdfHelperWindow(QMainWindow):
         self.split_checkbox.toggled.connect(self._update_split_hint)
         self.output_field.textChanged.connect(self._update_split_hint)
         layout.addWidget(utilities)
+        utilities.hide()
+        self.utility_toggle.toggled.connect(utilities.setVisible)
+        self.utility_toggle.toggled.connect(
+            lambda enabled: self.utility_toggle.setArrowType(
+                Qt.ArrowType.DownArrow if enabled else Qt.ArrowType.RightArrow
+            )
+        )
+        for checkbox in (self.compress_checkbox, self.bookmarks_checkbox,
+                         self.numbering_checkbox, self.split_checkbox):
+            checkbox.toggled.connect(self._update_utility_summary)
+        self.split_spin.valueChanged.connect(self._update_utility_summary)
 
         self.status_label = QLabel("준비")
         self.status_label.setWordWrap(True)
@@ -455,7 +225,10 @@ class PdfHelperWindow(QMainWindow):
         self.cancel_button.hide()
         action_row.addWidget(self.cancel_button)
         outer.addLayout(action_row)
-        QTimer.singleShot(200, self._check_dependencies)
+        self._dependency_timer = QTimer(self)
+        self._dependency_timer.setSingleShot(True)
+        self._dependency_timer.timeout.connect(self._check_dependencies)
+        self._dependency_timer.start(200)
         record_event("MAIN_WINDOW_INIT_FINISH")
 
     def _show_install_guide(self, reason: str = ""):
@@ -470,6 +243,12 @@ class PdfHelperWindow(QMainWindow):
         message.exec()
 
     def _check_dependencies(self):
+        if self._closed or self.install_thread is not None:
+            return
+        # 파일 선택/저장 대화상자에 설치 안내를 중첩하지 않는다.
+        if QApplication.activeModalWidget() is not None:
+            self._dependency_timer.start(200)
+            return
         if self.thread is not None or self._editing_pages:
             self._dependency_check_pending = True
             return
@@ -511,8 +290,8 @@ class PdfHelperWindow(QMainWindow):
         self.install_worker.finished.connect(self.install_thread.quit)
         self.install_worker.failed.connect(self.install_thread.quit)
         self.install_thread.finished.connect(self.install_worker.deleteLater)
-        self.install_thread.finished.connect(self.install_thread.deleteLater)
         self.install_thread.finished.connect(self._clear_install_worker)
+        self.install_thread.finished.connect(self.install_thread.deleteLater)
         self.install_thread.start()
 
     def _install_success(self):
@@ -603,7 +382,7 @@ class PdfHelperWindow(QMainWindow):
         if kind not in (QEvent.Type.KeyPress, QEvent.Type.DragEnter, QEvent.Type.Drop):
             return super().eventFilter(watched, qt_event)
         # 다른 창/대화상자의 입력을 방해하지 않는다.
-        if self.isActiveWindow() and (watched is self or
+        if not self._closed and self.isActiveWindow() and (watched is self or
                                      isinstance(watched, QWidget) and self.isAncestorOf(watched)):
             if kind in (QEvent.Type.DragEnter, QEvent.Type.Drop):
                 if watched is self or watched is self.files or watched is self.files.viewport():
@@ -623,9 +402,11 @@ class PdfHelperWindow(QMainWindow):
 
     def closeEvent(self, event):
         # 암호 입력 대기 중 작업 스레드가 파괴되는 것을 방지한다.
-        if self.thread is not None or self.install_thread is not None:
+        if self.thread is not None or self.install_thread is not None or self._editing_pages:
             event.ignore()
             return
+        self._closed = True
+        self._dependency_timer.stop()
         self.preview.clear_passwords()
         app = QApplication.instance()
         if app is not None:
@@ -633,6 +414,8 @@ class PdfHelperWindow(QMainWindow):
         super().closeEvent(event)
 
     def _paste_files(self):
+        if self._closed or not self.files.isEnabled() or self._editing_pages:
+            return
         mime = QApplication.clipboard().mimeData()
         paths = FileList.extract_paths(mime) if mime is not None else None
         record_event("PASTE_FILES", count=len(paths or []), formats=",".join(mime.formats())[:200] if mime else "none")
@@ -728,6 +511,19 @@ class PdfHelperWindow(QMainWindow):
             folder = str(split_destination(output)) if output else "저장 경로의 파일명_split 폴더"
             self.split_hint.setText(f"분할 결과: {folder} / part_0001.pdf … (기존 폴더 덮어쓰기 없음)")
 
+    def _update_utility_summary(self, *args):
+        options = self._pdf_options()
+        labels = []
+        if options.compress:
+            labels.append("압축")
+        if options.bookmarks:
+            labels.append("북마크")
+        if options.page_numbers:
+            labels.append("번호")
+        if options.split_every:
+            labels.append(f"{options.split_every}p 분할")
+        self.utility_toggle.setText("PDF 부가 기능" + (" · " + ", ".join(labels) if labels else ""))
+
     def _pdf_options(self) -> PdfOptions:
         return PdfOptions(
             compress=self.compress_checkbox.isChecked(),
@@ -737,7 +533,7 @@ class PdfHelperWindow(QMainWindow):
         )
 
     def _start_merge(self):
-        if self.thread is not None or self.install_thread is not None:
+        if self._closed or self.thread is not None or self.install_thread is not None or self._editing_pages:
             return
         record_event("MERGE_BUTTON_CLICKED")
         paths = self.files.paths()
@@ -794,8 +590,8 @@ class PdfHelperWindow(QMainWindow):
         self.worker.failed.connect(self.thread.quit)
         self.worker.cancelled.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
-        self.thread.finished.connect(self.thread.deleteLater)
         self.thread.finished.connect(self._clear_worker)
+        self.thread.finished.connect(self.thread.deleteLater)
         self.thread.start()
 
     @pyqtSlot(object)
