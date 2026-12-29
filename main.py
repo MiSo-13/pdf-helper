@@ -20,6 +20,7 @@ def preview_smoke_test() -> int:
     from PIL import Image
     from pdf_helper.preview import render_pdf_page, render_image_page
     from pdf_helper.service import merge_documents
+    from pdf_helper.pdf_utilities import PdfOptions, split_destination
 
     with tempfile.TemporaryDirectory(prefix="pdf-helper-smoke-") as directory:
         path = Path(directory) / "smoke.pdf"
@@ -44,12 +45,45 @@ def preview_smoke_test() -> int:
             raise RuntimeError("이미지 패키지 PDF 변환 검사 실패")
         if not render_pdf_page(merged).pixels:
             raise RuntimeError("이미지 변환 결과 PDFium 렌더링 검사 실패")
+        result = Path(directory) / "encrypted.pdf"
+        options = PdfOptions(compress=True, bookmarks=True, page_numbers=True, split_every=1)
+        if merge_documents([path, merged], result, "smoke-password", options=options) != 3:
+            raise RuntimeError("PDF 부가 기능 검사 실패")
+        parts = sorted(split_destination(result).glob("*.pdf"))
+        if len(parts) != 3:
+            raise RuntimeError("분할 저장 검사 실패")
+        for index, part in enumerate(parts, 1):
+            reader = PdfReader(part)
+            try:
+                if not reader.is_encrypted or not reader.decrypt("smoke-password"):
+                    raise RuntimeError("분할 결과 암호화 검사 실패")
+                if f"{index} / 3" not in reader.pages[0].extract_text():
+                    raise RuntimeError("분할 결과 페이지 번호 검사 실패")
+            finally:
+                reader.close()
+    return 0
+
+
+def gui_smoke_test() -> int:
+    """패키지의 Qt 플랫폼 플러그인과 메인 창 생성/종료를 검사한다."""
+    app = QApplication([])
+    window = PdfHelperWindow()
+    try:
+        window.show()
+        app.processEvents()
+        if not window.isVisible() or window.files.count() != 0:
+            raise RuntimeError("GUI 초기화 검사 실패")
+    finally:
+        window.close()
+        app.processEvents()
     return 0
 
 
 def main() -> int:
     if "--preview-smoke-test" in sys.argv:
         return preview_smoke_test()
+    if "--gui-smoke-test" in sys.argv:
+        return gui_smoke_test()
     enable_diagnostics()
     event("QT_PLATFORM_SELECTED", platform=QT_PLATFORM)
     install_qt_logging()

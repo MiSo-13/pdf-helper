@@ -32,7 +32,10 @@ class PdfHelperWindow(QMainWindow):
         self.settings = SettingsStore()
         self.setWindowTitle("PDF Helper")
         QApplication.instance().installEventFilter(self)
-        self.resize(1000, 650)
+        screen = QApplication.primaryScreen()
+        available = screen.availableGeometry() if screen else None
+        self.resize(min(1000, available.width()) if available else 1000,
+                    min(650, available.height()) if available else 650)
         self.thread = None
         self.worker = None
         self.install_thread = None
@@ -156,7 +159,13 @@ class PdfHelperWindow(QMainWindow):
         self.encrypt_checkbox.toggled.connect(self._toggle_password)
         self.generate_button.click()
 
-        utilities = QGroupBox("PDF 부가 기능")
+        self.utility_toggle = QToolButton()
+        self.utility_toggle.setCheckable(True)
+        self.utility_toggle.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+        self.utility_toggle.setArrowType(Qt.ArrowType.RightArrow)
+        self.utility_toggle.setText("PDF 부가 기능")
+        layout.addWidget(self.utility_toggle)
+        utilities = QGroupBox("결과 PDF 옵션")
         utilities_layout = QVBoxLayout(utilities)
         options_row = QHBoxLayout()
         self.compress_checkbox = QCheckBox("무손실 용량 최적화")
@@ -187,6 +196,17 @@ class PdfHelperWindow(QMainWindow):
         self.split_checkbox.toggled.connect(self._update_split_hint)
         self.output_field.textChanged.connect(self._update_split_hint)
         layout.addWidget(utilities)
+        utilities.hide()
+        self.utility_toggle.toggled.connect(utilities.setVisible)
+        self.utility_toggle.toggled.connect(
+            lambda enabled: self.utility_toggle.setArrowType(
+                Qt.ArrowType.DownArrow if enabled else Qt.ArrowType.RightArrow
+            )
+        )
+        for checkbox in (self.compress_checkbox, self.bookmarks_checkbox,
+                         self.numbering_checkbox, self.split_checkbox):
+            checkbox.toggled.connect(self._update_utility_summary)
+        self.split_spin.valueChanged.connect(self._update_utility_summary)
 
         self.status_label = QLabel("준비")
         self.status_label.setWordWrap(True)
@@ -490,6 +510,19 @@ class PdfHelperWindow(QMainWindow):
         if enabled:
             folder = str(split_destination(output)) if output else "저장 경로의 파일명_split 폴더"
             self.split_hint.setText(f"분할 결과: {folder} / part_0001.pdf … (기존 폴더 덮어쓰기 없음)")
+
+    def _update_utility_summary(self, *args):
+        options = self._pdf_options()
+        labels = []
+        if options.compress:
+            labels.append("압축")
+        if options.bookmarks:
+            labels.append("북마크")
+        if options.page_numbers:
+            labels.append("번호")
+        if options.split_every:
+            labels.append(f"{options.split_every}p 분할")
+        self.utility_toggle.setText("PDF 부가 기능" + (" · " + ", ".join(labels) if labels else ""))
 
     def _pdf_options(self) -> PdfOptions:
         return PdfOptions(
