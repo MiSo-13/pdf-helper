@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from PyQt6.QtCore import QEvent, QObject, QRunnable, QThreadPool, QTimer, Qt, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QImage, QPixmap
+from PyQt6.QtGui import QImage, QPixmap, QTransform
 from PyQt6.QtWidgets import (
     QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton,
     QScrollArea, QVBoxLayout, QWidget,
@@ -46,6 +46,7 @@ class PdfPreviewPanel(QWidget):
         self._index = 0
         self._count = 0
         self._zoom = 1.0
+        self._display_rotation = 0
         self._image = QImage()
         self._passwords: dict[str, str] = {}
         self._candidate: str | None = None
@@ -100,14 +101,15 @@ class PdfPreviewPanel(QWidget):
         layout.addWidget(self.unlock)
         self._update_controls()
 
-    def set_document(self, path: str | None):
+    def set_document(self, path: str | None, password: str | None = None):
         if path == self._path:
             return
         self._invalidate()
         self._path = path
         self._index = self._count = 0
         self._zoom = 1.0
-        self._candidate = self._passwords.get(path) if path else None
+        self._display_rotation = 0
+        self._candidate = (password or self._passwords.get(path)) if path else None
         self._clear_image()
         self.unlock.hide()
         if not path:
@@ -127,6 +129,28 @@ class PdfPreviewPanel(QWidget):
     def known_passwords(self, paths: list[str]) -> tuple[str, ...]:
         return tuple(dict.fromkeys(self._passwords[path] for path in paths if path in self._passwords))
 
+    def remember_password(self, path: str, password: str):
+        """다른 미리보기에서 실제로 검증한 암호만 전달받는다."""
+        if not password:
+            return
+        self._passwords[path] = password
+        if self._path == path and self._candidate != password:
+            self._candidate = password
+            self._schedule()
+
+    def show_page(self, index: int, rotation: int = 0):
+        """원본 페이지를 선택하고 표시할 때만 편집 회전을 추가한다."""
+        if not 0 <= index < self._count:
+            return
+        self._display_rotation = rotation % 360
+        if index != self._index:
+            self._index = index
+            self._clear_image()
+            self._schedule()
+        else:
+            self._update_display()
+        self._update_controls()
+
     def clear_passwords(self):
         self._passwords.clear()
         self._candidate = None
@@ -136,12 +160,12 @@ class PdfPreviewPanel(QWidget):
         self.unlock.hide()
         self._update_controls()
 
-    def suspend(self):
+    def suspend(self, message: str = "PDF 병합 중"):
         self._suspended = True
         self._invalidate()
         self._clear_image()
         self.unlock.hide()
-        self.info.setText("PDF 병합 중")
+        self.info.setText(message)
         self._update_controls()
 
     def resume(self):
@@ -246,11 +270,14 @@ class PdfPreviewPanel(QWidget):
         if self._image.isNull():
             return
         viewport = self.scroll.viewport().size()
-        scale = min(max(1, viewport.width() - 8) / self._image.width(),
-                    max(1, viewport.height() - 8) / self._image.height()) * self._zoom
-        width = max(1, min(2400, round(self._image.width() * scale)))
-        height = max(1, min(2400, round(self._image.height() * scale)))
-        pixmap = QPixmap.fromImage(self._image).scaled(
+        image = self._image
+        if self._display_rotation:
+            image = image.transformed(QTransform().rotate(self._display_rotation))
+        scale = min(max(1, viewport.width() - 8) / image.width(),
+                    max(1, viewport.height() - 8) / image.height()) * self._zoom
+        width = max(1, min(2400, round(image.width() * scale)))
+        height = max(1, min(2400, round(image.height() * scale)))
+        pixmap = QPixmap.fromImage(image).scaled(
             width, height, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation
         )
         self.canvas.setPixmap(pixmap)
