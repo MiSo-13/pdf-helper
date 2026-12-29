@@ -7,7 +7,7 @@ from PyQt6.QtGui import QAction, QGuiApplication
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QInputDialog,
     QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QToolButton,
-    QVBoxLayout, QWidget, QApplication, QSplitter, QDialog, QProgressBar,
+    QVBoxLayout, QWidget, QApplication, QSplitter, QDialog, QProgressBar, QSpinBox, QGroupBox,
 )
 
 from .service import SUPPORTED_SUFFIXES, MergeCancelled, generate_password, merge_documents
@@ -20,6 +20,7 @@ from .preview_panel import PdfPreviewPanel
 from .page_plan import PagePlan
 from .page_editor import PageEditorDialog
 from .merge_control import MergeControl, MergeProgress
+from .pdf_utilities import PdfOptions, split_destination
 from .image_conversion import IMAGE_SUFFIXES
 
 
@@ -213,12 +214,13 @@ class MergeWorker(QObject):
 
     def __init__(self, inputs: list[str], output: str, password: str | None,
                  known_passwords: tuple[str, ...] = (), page_plans: dict[str, PagePlan] | None = None,
-                 control: MergeControl | None = None):
+                 control: MergeControl | None = None, options: PdfOptions | None = None):
         super().__init__()
         self.inputs, self.output, self.password = inputs, output, password
         self.known_passwords = known_passwords
         self.page_plans = dict(page_plans or {})
         self.control = control if control is not None else MergeControl()
+        self.options = options or PdfOptions()
 
     def _request_password(self, path: Path, retry: bool) -> str | None:
         # BlockingQueuedConnection으로 GUI 스레드에서 입력을 받고 작업 스레드만 대기한다.
@@ -236,6 +238,7 @@ class MergeWorker(QObject):
                 known_passwords=self.known_passwords,
                 page_plans=self.page_plans,
                 control=self.control,
+                options=self.options,
                 report_progress=self.progress_changed.emit,
                 report_status=lambda path, status: self.pdf_status_changed.emit(str(path), status),
             )
@@ -290,6 +293,7 @@ class PdfHelperWindow(QMainWindow):
         self._merge_control: MergeControl | None = None
         self._active_merge_index: int | None = None
         self._cancel_pending = False
+        self._result_location = ""
         root = QWidget()
         self.setCentralWidget(root)
         self.setAcceptDrops(True)
@@ -401,6 +405,38 @@ class PdfHelperWindow(QMainWindow):
         layout.addLayout(password_row)
         self.encrypt_checkbox.toggled.connect(self._toggle_password)
         self.generate_button.click()
+
+        utilities = QGroupBox("PDF 부가 기능")
+        utilities_layout = QVBoxLayout(utilities)
+        options_row = QHBoxLayout()
+        self.compress_checkbox = QCheckBox("무손실 용량 최적화")
+        self.compress_checkbox.setToolTip("콘텐츠 스트림 압축 및 중복 객체 제거. 용량 감소는 보장되지 않습니다.")
+        self.bookmarks_checkbox = QCheckBox("파일별 북마크")
+        self.numbering_checkbox = QCheckBox("페이지 번호")
+        self.numbering_checkbox.setToolTip("최종 페이지 하단 중앙에 번호를 추가합니다. 기존 내용과 겹칠 수 있습니다.")
+        for checkbox in (self.compress_checkbox, self.bookmarks_checkbox, self.numbering_checkbox):
+            options_row.addWidget(checkbox)
+        options_row.addStretch()
+        utilities_layout.addLayout(options_row)
+        split_row = QHBoxLayout()
+        self.split_checkbox = QCheckBox("분할 저장")
+        self.split_spin = QSpinBox()
+        self.split_spin.setRange(1, 100000)
+        self.split_spin.setValue(10)
+        self.split_spin.setSuffix(" 페이지마다")
+        self.split_spin.setEnabled(False)
+        self.split_checkbox.toggled.connect(self.split_spin.setEnabled)
+        split_row.addWidget(self.split_checkbox)
+        split_row.addWidget(self.split_spin)
+        split_row.addStretch()
+        utilities_layout.addLayout(split_row)
+        self.split_hint = QLabel()
+        self.split_hint.setWordWrap(True)
+        self.split_hint.setVisible(False)
+        utilities_layout.addWidget(self.split_hint)
+        self.split_checkbox.toggled.connect(self._update_split_hint)
+        self.output_field.textChanged.connect(self._update_split_hint)
+        layout.addWidget(utilities)
 
         self.status_label = QLabel("준비")
         self.status_label.setWordWrap(True)
@@ -684,6 +720,22 @@ class PdfHelperWindow(QMainWindow):
         )
         request["password"] = password if accepted else None
 
+    def _update_split_hint(self, *args):
+        enabled = self.split_checkbox.isChecked()
+        self.split_hint.setVisible(enabled)
+        output = self.output_field.text().strip()
+        if enabled:
+            folder = str(split_destination(output)) if output else "저장 경로의 파일명_split 폴더"
+            self.split_hint.setText(f"분할 결과: {folder} / part_0001.pdf … (기존 폴더 덮어쓰기 없음)")
+
+    def _pdf_options(self) -> PdfOptions:
+        return PdfOptions(
+            compress=self.compress_checkbox.isChecked(),
+            bookmarks=self.bookmarks_checkbox.isChecked(),
+            page_numbers=self.numbering_checkbox.isChecked(),
+            split_every=self.split_spin.value() if self.split_checkbox.isChecked() else 0,
+        )
+
     def _start_merge(self):
         if self.thread is not None or self.install_thread is not None:
             return
@@ -698,10 +750,16 @@ class PdfHelperWindow(QMainWindow):
         if password is not None and not password:
             QMessageBox.warning(self, "비밀번호 확인", "비밀번호를 입력하거나 자동 생성하세요.")
             return
-        if Path(output).expanduser().resolve().exists():
+        options = self._pdf_options()
+        location = split_destination(output) if options.split_every else Path(output).expanduser().resolve()
+        if options.split_every and (location.exists() or location.is_symlink()):
+            QMessageBox.warning(self, "분할 저장", "분할 결과 폴더가 이미 있습니다. 다른 저장 파일명을 지정하세요.")
+            return
+        if not options.split_every and location.exists():
             answer = QMessageBox.question(self, "덮어쓰기", "결과 파일이 이미 있습니다. 덮어쓸까요?")
             if answer != QMessageBox.StandardButton.Yes:
                 return
+        self._result_location = str(location)
         record_event("MERGE_PREPARED", count=len(paths), encrypted=password is not None)
         self.files.reset_pdf_statuses()
         self.files.reset_merge_states()
@@ -721,7 +779,7 @@ class PdfHelperWindow(QMainWindow):
         self.status_label.setText(f"0/{len(paths)}개 파일 처리 · 입력 확인 중")
         self.thread = QThread(self)
         self.worker = MergeWorker(paths, output, password, known_passwords, self.files.page_plans(),
-                                  self._merge_control)
+                                  self._merge_control, options)
         self.worker.moveToThread(self.thread)
         self.worker.password_requested.connect(
             self._request_input_password, Qt.ConnectionType.BlockingQueuedConnection
@@ -767,6 +825,9 @@ class PdfHelperWindow(QMainWindow):
             "password": "비밀번호 입력 대기",
             "appending": "페이지 병합 중",
             "file_done": "파일 처리 완료",
+            "numbering": "페이지 번호 삽입 중",
+            "compressing": "PDF 용량 최적화 중",
+            "splitting": "분할 PDF 작성 중",
             "encrypting": "결과 PDF 암호화 중",
             "writing": "임시 PDF 저장 중",
             "committing": "최종 파일 교체 중 (취소 불가)",
@@ -815,7 +876,8 @@ class PdfHelperWindow(QMainWindow):
         self.cancel_button.setEnabled(False)
         self.merge_progress.setValue(self.merge_progress.maximum())
         self.status_label.setText(f"완료: {pages}페이지를 저장했습니다.")
-        QTimer.singleShot(0, lambda: QMessageBox.information(self, "완료", f"{pages}페이지 PDF 저장 완료\n{self.output_field.text()}"))
+        location = self._result_location
+        QTimer.singleShot(0, lambda: QMessageBox.information(self, "완료", f"{pages}페이지 PDF 저장 완료\n{location}"))
 
     def _failure(self, reason):
         record_event("MERGE_FAILED")
