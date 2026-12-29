@@ -7,7 +7,7 @@ from PyQt6.QtGui import QAction, QGuiApplication
 from PyQt6.QtWidgets import (
     QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QInputDialog,
     QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QToolButton,
-    QVBoxLayout, QWidget, QApplication, QSplitter,
+    QVBoxLayout, QWidget, QApplication, QSplitter, QDialog,
 )
 
 from .service import SUPPORTED_SUFFIXES, MergeCancelled, generate_password, merge_documents
@@ -17,6 +17,8 @@ from .diagnostics import event as record_event, log_exception
 from .settings import SettingsStore
 from .preview import format_file_size
 from .preview_panel import PdfPreviewPanel
+from .page_plan import PagePlan
+from .page_editor import PageEditorDialog
 
 
 class FileList(QListWidget):
@@ -44,10 +46,31 @@ class FileList(QListWidget):
             size = item.data(Qt.ItemDataRole.UserRole + 2)
             pages = item.data(Qt.ItemDataRole.UserRole + 3)
             details = [format_file_size(size)] if size is not None else []
-            if pages:
+            plan_data = item.data(Qt.ItemDataRole.UserRole + 4)
+            if plan_data is not None:
+                plan = PagePlan.from_data(plan_data)
+                details.append(f"병합 {len(plan.pages)}/{plan.source_count}페이지 · 편집")
+            elif pages:
                 details.append(f"{pages}페이지")
             info = " · " + " · ".join(details) if details else ""
             item.setText(f"{index + 1}.  {path.name}  ({path.suffix[1:].upper()}){info}{suffix}")
+
+    def page_plan(self, item) -> PagePlan | None:
+        data = item.data(Qt.ItemDataRole.UserRole + 4)
+        return PagePlan.from_data(data) if data is not None else None
+
+    def set_page_plan(self, item, plan: PagePlan):
+        item.setData(Qt.ItemDataRole.UserRole + 4, None if plan.is_original else plan.to_data())
+        self.renumber()
+
+    def page_plans(self) -> dict[str, PagePlan]:
+        result = {}
+        for index in range(self.count()):
+            item = self.item(index)
+            plan = self.page_plan(item)
+            if plan is not None:
+                result[item.data(Qt.ItemDataRole.UserRole)] = plan
+        return result
 
     def set_document_info(self, path: str, count: int, status: str):
         for index in range(self.count()):
@@ -163,10 +186,12 @@ class MergeWorker(QObject):
     password_requested = pyqtSignal(object)
     pdf_status_changed = pyqtSignal(str, str)
 
-    def __init__(self, inputs: list[str], output: str, password: str | None, known_passwords: tuple[str, ...] = ()):
+    def __init__(self, inputs: list[str], output: str, password: str | None,
+                 known_passwords: tuple[str, ...] = (), page_plans: dict[str, PagePlan] | None = None):
         super().__init__()
         self.inputs, self.output, self.password = inputs, output, password
         self.known_passwords = known_passwords
+        self.page_plans = dict(page_plans or {})
 
     def _request_password(self, path: Path, retry: bool) -> str | None:
         # BlockingQueuedConnection으로 GUI 스레드에서 입력을 받고 작업 스레드만 대기한다.
@@ -182,6 +207,7 @@ class MergeWorker(QObject):
                 self.inputs, self.output, self.password,
                 request_password=self._request_password,
                 known_passwords=self.known_passwords,
+                page_plans=self.page_plans,
                 report_status=lambda path, status: self.pdf_status_changed.emit(str(path), status),
             )
         except MergeCancelled:
@@ -231,6 +257,7 @@ class PdfHelperWindow(QMainWindow):
         self.install_thread = None
         self.install_worker = None
         self._dependency_check_pending = False
+        self._editing_pages = False
         root = QWidget()
         self.setCentralWidget(root)
         self.setAcceptDrops(True)
@@ -292,7 +319,15 @@ class PdfHelperWindow(QMainWindow):
         self.files.model().rowsRemoved.connect(self._schedule_preview_prune)
         self.files.model().rowsMoved.connect(self._refresh_count)
         self.count_label = QLabel("0개 파일")
-        layout.addWidget(self.count_label)
+        info_row = QHBoxLayout()
+        info_row.addWidget(self.count_label)
+        info_row.addStretch()
+        self.page_edit_button = QPushButton("선택 PDF 페이지 편집")
+        self.page_edit_button.setEnabled(False)
+        self.page_edit_button.clicked.connect(self._edit_pages)
+        info_row.addWidget(self.page_edit_button)
+        layout.addLayout(info_row)
+        self.files.itemDoubleClicked.connect(lambda item: self._edit_pages())
 
         output_row = QHBoxLayout()
         output_row.addWidget(QLabel("저장 위치"))
@@ -349,7 +384,7 @@ class PdfHelperWindow(QMainWindow):
         message.exec()
 
     def _check_dependencies(self):
-        if self.thread is not None:
+        if self.thread is not None or self._editing_pages:
             self._dependency_check_pending = True
             return
         record_event("DEPENDENCY_CHECK_START")
@@ -413,6 +448,40 @@ class PdfHelperWindow(QMainWindow):
     def _preview_selection_changed(self, current, previous):
         path = current.data(Qt.ItemDataRole.UserRole) if current is not None else None
         self.preview.set_document(path)
+        self.page_edit_button.setEnabled(bool(path and Path(path).suffix.lower() == ".pdf"))
+
+    def _edit_pages(self):
+        if self.thread is not None or self.install_thread is not None or self._editing_pages:
+            return
+        item = self.files.currentItem()
+        if item is None:
+            return
+        path = item.data(Qt.ItemDataRole.UserRole)
+        if Path(path).suffix.lower() != ".pdf":
+            return
+        known = self.preview.known_passwords([path])
+        try:
+            dialog = PageEditorDialog(path, self.files.page_plan(item),
+                                      known[0] if known else None, self)
+        except OSError:
+            QMessageBox.warning(self, "페이지 편집", "원본 PDF를 열 수 없습니다.")
+            return
+        self._editing_pages = True
+        self.preview.suspend("페이지 편집 중")
+        try:
+            if dialog.exec() == QDialog.DialogCode.Accepted and dialog.result_plan is not None:
+                self.files.set_page_plan(item, dialog.result_plan)
+                for password in dialog.preview.known_passwords([path]):
+                    self.preview.remember_password(path, password)
+                self.status_label.setText(f"페이지 편집 적용 · {len(dialog.result_plan.pages)}페이지 병합 예정")
+        finally:
+            dialog.preview.clear_passwords()
+            dialog.deleteLater()
+            self._editing_pages = False
+            self.preview.resume()
+            if self._dependency_check_pending:
+                self._dependency_check_pending = False
+                QTimer.singleShot(0, self._check_dependencies)
 
     def _schedule_preview_prune(self, *args):
         # 행 이동 도중의 삭제/삽입은 실제 파일 삭제와 구분한다.
@@ -588,7 +657,7 @@ class PdfHelperWindow(QMainWindow):
         self.setAcceptDrops(False)
         self.status_label.setText("PDF 생성 중...")
         self.thread = QThread(self)
-        self.worker = MergeWorker(paths, output, password, known_passwords)
+        self.worker = MergeWorker(paths, output, password, known_passwords, self.files.page_plans())
         self.worker.moveToThread(self.thread)
         self.worker.password_requested.connect(
             self._request_input_password, Qt.ConnectionType.BlockingQueuedConnection
