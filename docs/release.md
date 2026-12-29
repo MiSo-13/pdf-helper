@@ -29,9 +29,9 @@ macOS Intel은 cryptography를 정적 OpenSSL 연결로 빌드합니다. 정확�
 
 패키지 실행 검사는 `--preview-smoke-test`와 `--gui-smoke-test`로 수행합니다. Linux의 GUI 검사는 Xvfb의 xcb 환경에서 실행합니다. Linux x64 빌드는 Ubuntu 22.04, ARM64 빌드는 Ubuntu 24.04 기준입니다. CI 통과만으로 실제 Crostini 호환성이 보장되지는 않습니다.
 
-## 공개
+## 릴리즈 초안 생성
 
-위 검사가 완료되고 공개 승인을 받은 뒤 main을 기준으로 태그를 생성합니다. 예:
+관리자만 `main`에 병합된 커밋을 기준으로 버전 태그를 생성합니다. 예:
 
 ```bash
 git switch main
@@ -40,6 +40,10 @@ git tag -a v2.0.0 -m "PDF Helper v2.0.0"
 git push origin v2.0.0
 ```
 
-워크플로는 루트 `LICENSE`와 태그/앱 버전의 일치를 검사합니다. 다섯 플랫폼 빌드가 성공하면 실행 파일, 플랫폼별 `THIRD-PARTY-LICENSES-*.zip`, `SHA256SUMS.txt`를 [Releases](https://github.com/MiSo-13/pdf-helper/releases)에 게시합니다.
+워크플로는 공식 저장소, main 병합 여부, 루트 `LICENSE`와 태그/앱 버전의 일치를 검사합니다. 다섯 플랫폼 빌드가 성공하면 실행 파일, 플랫폼별 `THIRD-PARTY-LICENSES-*.zip`, `SHA256SUMS.txt`를 [Releases](https://github.com/MiSo-13/pdf-helper/releases)의 **초안**에 업로드합니다.
+
+## 정식 공개
+
+초안에서 실행 파일과 체크섬을 확인하고, [라이선스 안내](licensing.md)의 배포·대응 소스 제공 항목을 모두 충족한 뒤 관리자가 Publish release를 실행합니다. 릴리즈 설명에는 해당 버전의 변경 사항과 소스 다운로드 위치를 안내합니다. 자동 공개는 하지 않습니다.
 
 기존 태그는 덮어쓰지 않습니다. Windows/macOS 코드 서명 및 공증은 아직 적용하지 않습니다.
