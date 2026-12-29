@@ -88,3 +88,7 @@ GitHub → Actions → **다중 운영체제 빌드** → **Run workflow** → �
 - macOS와 Linux는 실제 기기에서 처음 실행 테스트를 권장합니다.
 - 크림 소르시에르 문양은 사용 허가가 확인되지 않았으므로 **공개 GitHub Release에는 포함하지 않습니다**. 개인용 로컬 빌드만 별도 아이콘을 사용하도록 구성되어 있습니다.
 - 공개 Release가 생성되지 않았으면 `releases/latest`에서 다운로드할 파일이 보이지 않을 수 있습니다.
+
+## PDFium 미리보기 패키징
+
+PyInstaller 빌드에 pypdfium2 및 pypdfium2_raw의 네이티브 라이브러리와 패키지 메타데이터를 포함합니다. 각 OS에서 실행 파일의 `--preview-smoke-test` 옵션으로 실제 PDF 렌더링을 검사합니다. 릴리즈에는 플랫폼별 `PDFium-LICENSES-<platform>.zip`을 함께 첨부하며, 이는 해당 환경에 설치된 wheel의 라이선스 파일입니다. 로컬 빌드 배포 시 `python scripts/collect_preview_licenses.py dist/PDFium-LICENSES.zip`으로 고지를 함께 생성하세요. ChromeOS는 기존 Crostini Linux x64/ARM64 방식이며 실제 장치의 glibc/Qt 호환성은 별도 확인이 필요합니다.
