@@ -2,7 +2,7 @@ name: 테스트
 
 on:
   push:
-    branches: [main, "feat/**", "fix/**", "refactor/**", "polish/**", "build/**", "test/**"]
+    branches: [main, "feat/**", "fix/**", "refactor/**", "polish/**", "build/**", "test/**", "release/**"]
   pull_request:
 
 permissions:
@@ -31,11 +31,12 @@ jobs:
           pip install -c constraints-ci.txt -r requirements-dev.txt
           python -m pip check
       - name: 문법 검사
-        run: python -m compileall -q main.py pdf_helper tests
+        run: python -m compileall -q main.py pdf_helper scripts tests
       - name: 단위 테스트
         run: python -m pytest -q
       - name: 소스 실행 검사
         run: |
+          test "$(python main.py --version)" = "$(python -c 'from pdf_helper import __version__; print(__version__)')"
           python main.py --preview-smoke-test
           python main.py --gui-smoke-test
           xvfb-run -a env QT_QPA_PLATFORM=xcb python main.py --gui-smoke-test

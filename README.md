@@ -1,5 +1,7 @@
 # PDF Helper
 
+개발 버전: **2.0.0 (릴리즈 후보)** · [변경 이력](CHANGELOG.md)
+
 **[최신 버전 다운로드](https://github.com/MiSo-13/pdf-helper/releases/latest)** · [OS별 설치·실행 및 릴리즈 안내](docs/release.md)
 
 Windows, macOS, Linux용 실행 파일은 별도 Python 설치 없이 사용할 수 있습니다. ChromeOS는 Linux 개발 환경(Crostini)에서 Linux용 실행 파일을 사용하세요.
@@ -210,23 +212,16 @@ ChromeOS 파일 앱에서 PDF/Word/이미지 파일을 복사한 뒤 PDF Helper 
 
 드래그 앤 드롭이 앱에 전달되는지 진단하기 위해 `QT_EVENT_PROBE`, `DRAG_ENTER`, `WINDOW_DRAG_ENTER` 로그를 기록합니다. 해당 로그가 전혀 없다면 Crostini의 X11 드래그 전달 경로를 추가로 조사해야 합니다.
 
-## 앱 아이콘 (크림 소르시에르)
+## 앱 아이콘
 
-선택한 크림 소르시에르 길드 문양을 앱 창·실행 파일 아이콘으로 사용할 수 있습니다.
-이미지 출처: [ClipartMax — Crime Sorcière Logo](https://www.clipartmax.com/middle/m2i8G6Z5A0H7H7d3_fairy-tail-crime-sorciere-guild-logo-by-elsid37-fairy-tail-crime-sorciere/).
-원본은 **Personal Use**로 표시되므로 저작권자 허가 없이 공개 배포용 바이너리에 포함하지 마세요. 이미지와 변환 아이콘은 Git에 넣지 않으며 아래 명령으로 **로컬에서만** 생성합니다.
+PDF Helper 전용 문서 병합 아이콘을 사용합니다. 외부 이미지 다운로드 없이 코드로 생성하며, 소스 실행에서도 동일한 창 아이콘을 표시합니다.
 
 ```bash
-python -m pip install Pillow pyinstaller
 python scripts/generate_app_icon.py
-python main.py
-# 실행 파일에 아이콘을 포함해 로컬 빌드
 python scripts/build_with_icon.py
 ```
 
-생성 경로: `assets/app-icon.png`, `assets/app-icon.ico`, `assets/app-icon.icns`.
-PNG 파일이 있으면 소스 실행에서도 창 아이콘으로 표시됩니다. 로컬 빌드 스크립트는 Windows의 ICO, macOS의 ICNS, Linux의 PNG를 패키징하고, PNG를 실행 파일 내부에도 포함합니다.
-일반 CI/Release 워크플로는 저작권 문제를 피하기 위해 이 문양을 자동으로 내려받거나 배포하지 않습니다.
+Windows ICO, macOS ICNS 및 공통 PNG를 생성합니다. CI와 로컬 빌드는 동일한 스크립트를 사용합니다. Linux/Crostini에서는 앱 창 아이콘에 PNG를 사용하며, 데스크톱 런처 등록은 별도로 필요할 수 있습니다.
 
 ### 릴리즈 안정화 및 ChromeOS 호환성
 
@@ -240,3 +235,7 @@ Linux/Crostini에서 Qt의 `xcb` 플러그인 로딩이 실패하면 다음 시�
 sudo apt-get update
 sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-shape0 libxcb-keysyms1 libxcb-icccm4
 ```
+
+## 배포 라이선스 및 무결성
+
+프로젝트 라이선스는 권리자 결정이 필요하며 현재 정식 v2.0.0 공개 전 검토 중입니다. [배포 라이선스 검토](docs/licensing.md)를 참고하세요. 새 릴리즈는 플랫폼별 의존성 고지 ZIP과 `SHA256SUMS.txt`를 함께 제공하도록 준비했습니다.

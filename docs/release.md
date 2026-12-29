@@ -59,11 +59,11 @@ Crostini의 X11(xcb) GUI에서는 ChromeOS 기본 파일 앱의 드래그 앤 �
 ```bash
 git switch main
 git pull --ff-only origin main
-git tag -a v1.0.0 -m "PDF Helper v1.0.0"
-git push origin v1.0.0
+git tag -a v2.0.0 -m "PDF Helper v2.0.0"
+git push origin v2.0.0
 ```
 
-이미 `v1.0.0` 태그가 있다면 새 버전 번호(예: `v1.0.1`)를 사용합니다. 기존 태그를 덮어쓰지 마세요.
+위 명령은 승인 후에만 실행합니다. 앱의 `pdf_helper.__version__`과 일치하는 새 태그를 사용하며 기존 태그를 덮어쓰지 마세요.
 
 ### 3. 자동 빌드 및 릴리즈 확인
 
@@ -86,16 +86,19 @@ GitHub → Actions → **다중 운영체제 빌드** → **Run workflow** → �
 - 현재 배포는 설치 프로그램(MSI/DMG/DEB)이 아닌 **바로 실행하는 독립 실행형 패키지**입니다.
 - Windows/macOS의 서명 및 공증은 아직 적용되지 않았습니다.
 - macOS와 Linux는 실제 기기에서 처음 실행 테스트를 권장합니다.
-- 크림 소르시에르 문양은 사용 허가가 확인되지 않았으므로 **공개 GitHub Release에는 포함하지 않습니다**. 개인용 로컬 빌드만 별도 아이콘을 사용하도록 구성되어 있습니다.
 - 공개 Release가 생성되지 않았으면 `releases/latest`에서 다운로드할 파일이 보이지 않을 수 있습니다.
+
+## 앱 아이콘
+
+모든 빌드에서 외부 이미지 없이 생성한 PDF Helper 전용 아이콘을 사용합니다. Windows ICO, macOS ICNS, Linux/ChromeOS 창 PNG를 같은 원본 코드에서 생성합니다.
 
 ## PDFium 미리보기 패키징
 
-PyInstaller 빌드에 pypdfium2 및 pypdfium2_raw의 네이티브 라이브러리와 패키지 메타데이터를 포함합니다. 각 OS에서 실행 파일의 `--preview-smoke-test` 옵션으로 실제 PDF 렌더링을 검사합니다. 릴리즈에는 플랫폼별 `PDFium-LICENSES-<platform>.zip`을 함께 첨부하며, 이는 해당 환경에 설치된 wheel의 라이선스 파일입니다. 로컬 빌드 배포 시 `python scripts/collect_preview_licenses.py dist/PDFium-LICENSES.zip`으로 고지를 함께 생성하세요. ChromeOS는 기존 Crostini Linux x64/ARM64 방식이며 실제 장치의 glibc/Qt 호환성은 별도 확인이 필요합니다.
+PyInstaller 빌드에 pypdfium2 및 pypdfium2_raw의 네이티브 라이브러리와 패키지 메타데이터를 포함합니다. 각 OS에서 실행 파일의 `--preview-smoke-test` 옵션으로 실제 PDF 렌더링을 검사합니다. 릴리즈에는 플랫폼별 `THIRD-PARTY-LICENSES-<platform>.zip`을 함께 첨부하며, 이는 해당 환경에 설치된 wheel의 라이선스 파일입니다. 로컬 빌드 배포 시 `python scripts/collect_release_licenses.py dist/THIRD-PARTY-LICENSES.zip`으로 고지를 함께 생성하세요. ChromeOS는 기존 Crostini Linux x64/ARM64 방식이며 실제 장치의 glibc/Qt 호환성은 별도 확인이 필요합니다.
 
 ## Pillow 이미지 변환 패키징
 
-PNG/JPEG/PDF Pillow 플러그인과 패키지 메타데이터를 PyInstaller에 포함합니다. 기존 `--preview-smoke-test`는 PNG/JPEG 미리보기, 이미지 혼합 PDF 생성 및 PDFium 렌더링까지 검사합니다. 기존 이름의 `PDFium-LICENSES-<platform>.zip`에는 설치된 Pillow wheel의 라이선스 파일도 함께 포함합니다. 실제 ChromeOS 장치와 Windows/macOS의 배포 실행 검증은 별도로 필요합니다.
+PNG/JPEG/PDF Pillow 플러그인과 패키지 메타데이터를 PyInstaller에 포함합니다. 기존 `--preview-smoke-test`는 PNG/JPEG 미리보기, 이미지 혼합 PDF 생성 및 PDFium 렌더링까지 검사합니다. `THIRD-PARTY-LICENSES-<platform>.zip`에는 Pillow 및 주요 의존성의 고지와 버전 인벤토리를 함께 수집합니다. 전체 준수 확인은 별도입니다. 실제 ChromeOS 장치와 Windows/macOS의 배포 실행 검증은 별도로 필요합니다.
 
 ## 릴리즈 승인 체크리스트 (v2.0.0 후보)
 
@@ -104,7 +107,7 @@ PNG/JPEG/PDF Pillow 플러그인과 패키지 메타데이터를 PyInstaller에 
 - [ ] 각 패키지 `--preview-smoke-test` (PDF/PNG/JPEG, AES-256 분할 및 번호)와 `--gui-smoke-test` 통과. Linux는 Xvfb xcb 검사 포함
 - [ ] 실제 Chromebook에서 glibc/CPU 확인, Linux 파일 및 공유 폴더의 선택/클립보드/저장/분할/한글 경로 검증. 공유 파일시스템의 안전한 분할 이동 미지원 시 Linux 파일 영역 사용
 - [ ] 실제 LibreOffice 변환/취소, Windows/macOS UI 동작, 대용량 메모리 및 로그 확인
-- [ ] PyQt6/Qt 및 기타 의존성의 라이선스와 프로젝트 배포 조건 검토, 필요한 소스/고지 제공 방식 결정. 현재 수집 ZIP은 PDFium 및 Pillow 대상이며 전체 법적 검토를 대체하지 않는다.
+- [ ] PyQt6/Qt 및 기타 의존성의 라이선스와 프로젝트 배포 조건 검토, 필요한 소스/고지 제공 방식 결정. 수집 ZIP과 manifest는 검토 자료이며 전체 법적 검토를 대체하지 않는다.
 - [ ] 최종 버전/변경 이력 확인 후 승인된 v* 태그 생성
 
 PR 빌드는 결과물을 Actions artifact로만 업로드하고 GitHub Release를 만들지 않습니다. 릴리즈 생성은 태그 push에만 실행됩니다. CI/빌드는 `constraints-ci.txt`를 공통 적용하되 PyInstaller는 6.x 범위를 사용하므로 완전한 재현 빌드는 아닙니다. Linux x64는 Ubuntu 22.04, ARM64는 Ubuntu 24.04 기반으로 검증하며 이보다 오래된 glibc 및 실제 Crostini는 별도로 확인해야 합니다.
@@ -122,3 +125,9 @@ OPENSSL_DIR="$(brew --prefix openssl@3)" OPENSSL_STATIC=1 \
 ```
 
 정적으로 포함한 OpenSSL을 비롯한 암호화 의존성의 배포 라이선스 고지도 릴리즈 전 검토 대상에 포함합니다.
+
+## v2.0.0 공개 전 확인
+
+[변경 이력](../CHANGELOG.md) · [배포 라이선스 검토](licensing.md)
+
+정식 태그 발행 전에 프로젝트 라이선스 승인과 실제 기기 검증이 필요합니다. 워크플로는 LICENSE의 존재와 태그/앱 버전 일치를 검사하며, 성공하면 배포 파일 및 플랫폼별 고지 ZIP의 SHA-256 체크섬을 `SHA256SUMS.txt`에 기록합니다. 예: Linux에서는 다운로드한 파일과 체크섬 목록을 같은 폴더에 두고 `sha256sum --ignore-missing -c SHA256SUMS.txt`를 실행하세요. 체크섬은 파일 무결성 검사이며 코드 서명을 대신하지 않습니다.

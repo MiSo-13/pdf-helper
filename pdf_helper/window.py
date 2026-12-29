@@ -21,6 +21,7 @@ from .merge_control import MergeControl, MergeProgress
 from .pdf_utilities import PdfOptions, split_destination
 
 
+from . import __version__
 from .file_list import FileList
 from .workers import MergeWorker, InstallWorker
 
@@ -30,7 +31,7 @@ class PdfHelperWindow(QMainWindow):
         super().__init__()
         record_event("MAIN_WINDOW_INIT_START")
         self.settings = SettingsStore()
-        self.setWindowTitle("PDF Helper")
+        self.setWindowTitle(f"PDF Helper {__version__}")
         QApplication.instance().installEventFilter(self)
         screen = QApplication.primaryScreen()
         available = screen.availableGeometry() if screen else None

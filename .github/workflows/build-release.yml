@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build-release.yml'
       - 'requirements*.txt'
       - 'constraints-ci.txt'
+      - 'LICENSE'
+      - 'CHANGELOG.md'
+      - 'docs/licensing.md'
       - 'main.py'
       - 'pdf_helper/**'
       - 'scripts/**'
@@ -42,6 +45,9 @@ jobs:
             binary: PDF-Helper
     runs-on: ${{ matrix.os }}
     timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -62,6 +68,7 @@ jobs:
         run: |
           export OPENSSL_DIR="$(brew --prefix openssl@3)"
           export OPENSSL_STATIC=1
+          echo "PDF_HELPER_OPENSSL_DIR=$OPENSSL_DIR" >> "$GITHUB_ENV"
           test -f "$OPENSSL_DIR/lib/libssl.a"
           test -f "$OPENSSL_DIR/lib/libcrypto.a"
           python -m pip install --no-cache-dir --no-binary cryptography -c constraints-ci.txt cryptography
@@ -86,16 +93,9 @@ jobs:
         timeout-minutes: 3
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python -m pytest -q tests/test_service.py tests/test_multiple_documents.py tests/test_settings.py tests/test_platform_setup.py tests/test_dependencies.py tests/test_install_guide.py tests/test_preview.py tests/test_page_plan.py tests/test_merge_control.py tests/test_image_conversion.py tests/test_pdf_utilities.py tests/test_release_stability.py
-      - name: Windows 빌드
-        if: runner.os == 'Windows'
-        run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --hidden-import PIL.PngImagePlugin --hidden-import PIL.JpegImagePlugin --hidden-import PIL.PdfImagePlugin --copy-metadata Pillow --windowed --name PDF-Helper --onefile main.py
-      - name: macOS 빌드
-        if: runner.os == 'macOS'
-        run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --hidden-import PIL.PngImagePlugin --hidden-import PIL.JpegImagePlugin --hidden-import PIL.PdfImagePlugin --copy-metadata Pillow --windowed --name PDF-Helper main.py
-      - name: Linux 빌드
-        if: runner.os == 'Linux'
-        run: python -m PyInstaller --noconfirm --clean --collect-all pypdfium2 --collect-all pypdfium2_raw --collect-all pypdfium2_cfg --copy-metadata pypdfium2 --hidden-import PIL.PngImagePlugin --hidden-import PIL.JpegImagePlugin --hidden-import PIL.PdfImagePlugin --copy-metadata Pillow --onefile --name PDF-Helper main.py
+        run: python -m pytest -q tests/test_service.py tests/test_multiple_documents.py tests/test_settings.py tests/test_platform_setup.py tests/test_dependencies.py tests/test_install_guide.py tests/test_preview.py tests/test_page_plan.py tests/test_merge_control.py tests/test_image_conversion.py tests/test_pdf_utilities.py tests/test_release_stability.py tests/test_icon_build.py tests/test_release_preparation.py
+      - name: 공통 아이콘 포함 패키징
+        run: python scripts/build_with_icon.py
       - name: Windows 패키지 PDFium 및 이미지 변환 실행 검사
         if: runner.os == 'Windows'
         shell: pwsh
@@ -128,13 +128,13 @@ jobs:
         run: |
           ldd --version
           xvfb-run -a env QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=xcb dist/PDF-Helper --gui-smoke-test
-      - name: PDFium 및 Pillow 라이선스 수집
-        run: python scripts/collect_preview_licenses.py dist/PDFium-LICENSES.zip
-      - name: PDFium 및 Pillow 라이선스 업로드
+      - name: 배포 의존성 라이선스 검토 자료 수집
+        run: python scripts/collect_release_licenses.py dist/THIRD-PARTY-LICENSES.zip
+      - name: 배포 의존성 라이선스 검토 자료 업로드
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}-licenses
-          path: dist/PDFium-LICENSES.zip
+          path: dist/THIRD-PARTY-LICENSES.zip
           if-no-files-found: error
       - name: Windows/Linux 결과 업로드
         if: runner.os != 'macOS'
@@ -161,6 +161,14 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+      - name: 공개 릴리즈 사전 조건 확인
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -s LICENSE || { echo "::error::프로젝트 라이선스 확정 후 LICENSE를 추가하세요."; exit 1; }
+          test "$TAG" = "v$(python -c 'from pdf_helper import __version__; print(__version__)')" || { echo "::error::태그와 앱 버전이 일치하지 않습니다."; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           path: release
@@ -174,12 +182,13 @@ jobs:
           cp release/pdf-helper-macos-intel/PDF-Helper.zip package/PDF-Helper-macos-intel.zip
           cp release/pdf-helper-macos-arm64/PDF-Helper.zip package/PDF-Helper-macos-arm64.zip
           for platform in windows-x64 macos-intel macos-arm64 linux-x64 linux-arm64; do
-            cp "release/pdf-helper-${platform}-licenses/PDFium-LICENSES.zip" "package/PDFium-LICENSES-${platform}.zip"
+            cp "release/pdf-helper-${platform}-licenses/THIRD-PARTY-LICENSES.zip" "package/THIRD-PARTY-LICENSES-${platform}.zip"
           done
           chmod +x package/PDF-Helper-linux-*
+          (cd package && sha256sum * > SHA256SUMS.txt)
       - name: GitHub Release 업로드
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "${{ github.ref_name }}" package/* --generate-notes --title "PDF Helper ${{ github.ref_name }}"
+          gh release create "${{ github.ref_name }}" package/* --verify-tag --generate-notes --title "PDF Helper ${{ github.ref_name }}"
