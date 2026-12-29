@@ -110,3 +110,115 @@ def test_merge_uses_tolerant_pdf_reader(tmp_path, monkeypatch):
     assert service.merge_documents([original], output) == 1
     assert strict_values == [False]
     assert len(real_reader(output).pages) == 1
+
+
+def make_encrypted_pdf(path: Path, width: int, password: str) -> None:
+    writer = PdfWriter()
+    try:
+        writer.add_blank_page(width=width, height=300)
+        writer.encrypt(user_password=password, owner_password="owner-only-secret", algorithm="AES-256")
+        with path.open("wb") as stream:
+            writer.write(stream)
+    finally:
+        writer.close()
+
+
+def test_empty_user_password_merges_without_prompt(tmp_path):
+    protected = tmp_path / "restricted.pdf"
+    output = tmp_path / "result.pdf"
+    make_encrypted_pdf(protected, 111, "")
+    original = protected.read_bytes()
+    statuses = []
+
+    def unexpected_prompt(*args):
+        pytest.fail("열람 암호가 없는 PDF는 입력창을 표시하지 않아야 합니다.")
+
+    assert service.merge_documents(
+        [protected], output, "new-secret", request_password=unexpected_prompt,
+        report_status=lambda path, status: statuses.append((path, status)),
+    ) == 1
+    reader = PdfReader(output)
+    assert reader.is_encrypted
+    assert not reader.decrypt("")
+    assert reader.decrypt("new-secret")
+    assert int(reader.pages[0].mediabox.width) == 111
+    assert protected.read_bytes() == original
+    assert statuses == [(protected.resolve(), "열람 암호 없음 (암호화)")]
+
+
+def test_merge_encrypted_documents_retry_reuse_and_new_password(tmp_path):
+    plain = tmp_path / "plain.pdf"
+    make_pdf(plain, 1)
+    first = tmp_path / "first.pdf"
+    second = tmp_path / "second.pdf"
+    third = tmp_path / "third.pdf"
+    make_encrypted_pdf(first, 111, "shared-secret")
+    make_encrypted_pdf(second, 222, "shared-secret")
+    make_encrypted_pdf(third, 333, "different-secret")
+    output = tmp_path / "result.pdf"
+    originals = {p: p.read_bytes() for p in (first, second, third)}
+    requests = []
+    answers = iter(["wrong", "shared-secret", "different-secret"])
+
+    def request(path, retry):
+        requests.append((path.name, retry))
+        return next(answers)
+
+    assert service.merge_documents(
+        [first, plain, second, third], output, "new-secret", request_password=request
+    ) == 4
+    assert requests == [("first.pdf", False), ("first.pdf", True), ("third.pdf", False)]
+    reader = PdfReader(output)
+    assert not reader.decrypt("shared-secret")
+    assert not reader.decrypt("different-secret")
+    assert reader.decrypt("new-secret")
+    assert [int(p.mediabox.width) for p in reader.pages] == [111, 300, 222, 333]
+    assert all(p.read_bytes() == data for p, data in originals.items())
+
+
+def test_decrypted_merge_without_output_password(tmp_path):
+    source = tmp_path / "protected.pdf"
+    output = tmp_path / "plain.pdf"
+    make_encrypted_pdf(source, 111, "old-secret")
+    assert service.merge_documents(
+        [source], output, request_password=lambda path, retry: "old-secret"
+    ) == 1
+    assert not PdfReader(output).is_encrypted
+
+    # 이전 병합에서 입력한 암호를 새 작업에 보존하지 않는다.
+    with pytest.raises(ValueError, match="열람 비밀번호가 필요"):
+        service.merge_documents([source], output)
+    assert not PdfReader(output).is_encrypted
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_password_cancel_preserves_output(tmp_path, existing):
+    plain = tmp_path / "plain.pdf"
+    make_pdf(plain, 1)
+    source = tmp_path / "protected.pdf"
+    make_encrypted_pdf(source, 111, "old-secret")
+    output = tmp_path / "result.pdf"
+    if existing:
+        output.write_bytes(b"keep existing result")
+    answers = iter(["wrong", None])
+
+    with pytest.raises(service.MergeCancelled):
+        service.merge_documents(
+            [plain, source], output, "new-secret",
+            request_password=lambda path, retry: next(answers),
+        )
+    if existing:
+        assert output.read_bytes() == b"keep existing result"
+    else:
+        assert not output.exists()
+    assert not list(tmp_path.glob(".pdf-helper-*.pdf"))
+
+
+def test_missing_password_does_not_overwrite_output(tmp_path):
+    source = tmp_path / "protected.pdf"
+    output = tmp_path / "result.pdf"
+    make_encrypted_pdf(source, 111, "old-secret")
+    output.write_bytes(b"keep existing result")
+    with pytest.raises(ValueError, match="열람 비밀번호가 필요"):
+        service.merge_documents([source], output)
+    assert output.read_bytes() == b"keep existing result"
