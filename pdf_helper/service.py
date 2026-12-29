@@ -7,7 +7,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from pypdf import PdfReader, PdfWriter
 
@@ -67,12 +67,65 @@ def convert_word_to_pdf(word_path: Path, work_dir: Path) -> Path:
     return converted
 
 
+class MergeCancelled(Exception):
+    """사용자가 입력 PDF 비밀번호 요청을 취소했다."""
+
+
+PasswordRequest = Callable[[Path, bool], str | None]
+PdfStatus = Callable[[Path, str], None]
+
+
+def _open_input_pdf(
+    target: Path,
+    source: Path,
+    cached_passwords: list[str],
+    request_password: PasswordRequest | None,
+    report_status: PdfStatus | None,
+) -> PdfReader:
+    """빈 열람 암호, 이번 병합에서 확인된 암호, 사용자 입력 순서로 확인한다."""
+    reader = PdfReader(str(target), strict=False)
+
+    def status(value: str) -> None:
+        if report_status is not None and source.suffix.lower() == ".pdf":
+            report_status(source, value)
+
+    if not reader.is_encrypted:
+        status("암호 없음")
+        return reader
+
+    if reader.decrypt(""):
+        status("열람 암호 없음 (암호화)")
+        return reader
+
+    status("비밀번호 필요")
+    for candidate in cached_passwords:
+        if reader.decrypt(candidate):
+            return reader
+
+    if request_password is None:
+        raise ValueError(f"입력 PDF 열람 비밀번호가 필요합니다: {source.name}")
+
+    retry = False
+    while True:
+        candidate = request_password(source, retry)
+        if candidate is None:
+            raise MergeCancelled("입력 PDF 비밀번호 입력을 취소했습니다.")
+        if candidate and reader.decrypt(candidate):
+            if candidate not in cached_passwords:
+                cached_passwords.append(candidate)
+            return reader
+        retry = True
+
+
 def merge_documents(
     inputs: Sequence[str | Path],
     output_path: str | Path,
     password: str | None = None,
+    *,
+    request_password: PasswordRequest | None = None,
+    report_status: PdfStatus | None = None,
 ) -> int:
-    """지정한 순서대로 PDF 및 Word를 병합한다. 실패 시 기존 결과는 보존한다."""
+    """PDF/Word를 순서대로 병합한다. 입력 암호는 이번 작업에서만 재사용한다."""
     if not inputs:
         raise ValueError("병합할 파일을 하나 이상 추가하세요.")
     sources = [Path(value).expanduser().resolve() for value in inputs]
@@ -90,6 +143,7 @@ def merge_documents(
             raise FileNotFoundError(f"파일이 없습니다: {source}")
 
     writer = PdfWriter()
+    cached_passwords: list[str] = []
     try:
         with tempfile.TemporaryDirectory(prefix="pdf-helper-") as tmp:
             # Word별 작업 폴더를 분리해 같은 파일명도 결과가 충돌하지 않도록 한다.
@@ -99,9 +153,9 @@ def merge_documents(
                 else:
                     target = convert_word_to_pdf(source, Path(tmp) / str(index))
                 # 비표준 PDF의 중복 키 등은 가능한 범위에서 복구해 읽는다.
-                reader = PdfReader(str(target), strict=False)
-                if reader.is_encrypted:
-                    raise ValueError(f"암호화된 입력 PDF는 지원하지 않습니다: {source.name}")
+                reader = _open_input_pdf(
+                    target, source, cached_passwords, request_password, report_status
+                )
                 writer.append(reader)
             page_count = len(writer.pages)
             if not page_count:
@@ -120,6 +174,7 @@ def merge_documents(
                     os.unlink(staged)
             return page_count
     finally:
+        cached_passwords.clear()
         writer.close()
 
 

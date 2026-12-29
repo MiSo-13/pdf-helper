@@ -2,15 +2,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from PyQt6.QtCore import QObject, QThread, Qt, QTimer, QEvent, pyqtSignal
+from PyQt6.QtCore import QObject, QThread, Qt, QTimer, QEvent, pyqtSignal, pyqtSlot
 from PyQt6.QtGui import QAction, QGuiApplication
 from PyQt6.QtWidgets import (
-    QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit,
+    QAbstractItemView, QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QInputDialog,
     QListWidget, QMainWindow, QMenu, QMessageBox, QPushButton, QToolButton,
     QVBoxLayout, QWidget, QApplication,
 )
 
-from .service import SUPPORTED_SUFFIXES, generate_password, merge_documents
+from .service import SUPPORTED_SUFFIXES, MergeCancelled, generate_password, merge_documents
 from .dependencies import install_command, install_libreoffice, is_installed
 from .install_guide import installation_guide
 from .diagnostics import event as record_event, log_exception
@@ -37,7 +37,21 @@ class FileList(QListWidget):
         for index in range(self.count()):
             item = self.item(index)
             path = Path(item.data(Qt.ItemDataRole.UserRole))
-            item.setText(f"{index + 1}.  {path.name}  ({path.suffix[1:].upper()})")
+            status = item.data(Qt.ItemDataRole.UserRole + 1)
+            suffix = f" · {status or '암호 확인 전'}" if path.suffix.lower() == ".pdf" else ""
+            item.setText(f"{index + 1}.  {path.name}  ({path.suffix[1:].upper()}){suffix}")
+
+    def set_pdf_status(self, path: str, status: str):
+        for index in range(self.count()):
+            item = self.item(index)
+            if item.data(Qt.ItemDataRole.UserRole) == path:
+                item.setData(Qt.ItemDataRole.UserRole + 1, status)
+        self.renumber()
+
+    def reset_pdf_statuses(self):
+        for index in range(self.count()):
+            self.item(index).setData(Qt.ItemDataRole.UserRole + 1, None)
+        self.renumber()
 
     def _external_files(self, event):
         # 내부 드래그는 반드시 Qt의 InternalMove 경로에 위임한다.
@@ -91,6 +105,8 @@ class FileList(QListWidget):
         QTimer.singleShot(0, lambda selected=list(paths): self.add_paths(selected))
 
     def add_paths(self, paths):
+        if not self.isEnabled():
+            return
         record_event("FILES_ADD_START", requested=len(paths), current=self.count())
         existing = {self.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.count())}
         skipped = []
@@ -121,21 +137,40 @@ class FileList(QListWidget):
 class MergeWorker(QObject):
     finished = pyqtSignal(int)
     failed = pyqtSignal(str)
+    cancelled = pyqtSignal()
+    password_requested = pyqtSignal(object)
+    pdf_status_changed = pyqtSignal(str, str)
 
     def __init__(self, inputs: list[str], output: str, password: str | None):
         super().__init__()
         self.inputs, self.output, self.password = inputs, output, password
 
+    def _request_password(self, path: Path, retry: bool) -> str | None:
+        # BlockingQueuedConnection으로 GUI 스레드에서 입력을 받고 작업 스레드만 대기한다.
+        request = {"path": path, "retry": retry, "password": None}
+        self.password_requested.emit(request)
+        return request.pop("password", None)
+
+    @pyqtSlot()
     def run(self):
         record_event("MERGE_WORKER_START", count=len(self.inputs), encrypted=self.password is not None)
         try:
-            pages = merge_documents(self.inputs, self.output, self.password)
+            pages = merge_documents(
+                self.inputs, self.output, self.password,
+                request_password=self._request_password,
+                report_status=lambda path, status: self.pdf_status_changed.emit(str(path), status),
+            )
+        except MergeCancelled:
+            record_event("MERGE_CANCELLED")
+            self.cancelled.emit()
         except Exception as exc:
             log_exception("merge_worker")
             self.failed.emit(str(exc))
         else:
             record_event("MERGE_WORKER_DONE", pages=pages)
             self.finished.emit(pages)
+        finally:
+            self.password = None
 
 
 class InstallWorker(QObject):
@@ -170,6 +205,7 @@ class PdfHelperWindow(QMainWindow):
         self.worker = None
         self.install_thread = None
         self.install_worker = None
+        self._dependency_check_pending = False
         root = QWidget()
         self.setCentralWidget(root)
         self.setAcceptDrops(True)
@@ -229,7 +265,7 @@ class PdfHelperWindow(QMainWindow):
         output_row.addWidget(output_button)
         layout.addLayout(output_row)
 
-        self.encrypt_checkbox = QCheckBox("PDF 열기 비밀번호 설정 (AES-256)")
+        self.encrypt_checkbox = QCheckBox("결과 PDF 열기 비밀번호 설정 (AES-256)")
         self.encrypt_checkbox.setChecked(True)
         layout.addWidget(self.encrypt_checkbox)
         password_row = QHBoxLayout()
@@ -273,6 +309,9 @@ class PdfHelperWindow(QMainWindow):
         message.exec()
 
     def _check_dependencies(self):
+        if self.thread is not None:
+            self._dependency_check_pending = True
+            return
         record_event("DEPENDENCY_CHECK_START")
         if is_installed():
             record_event("DEPENDENCY_PRESENT")
@@ -377,6 +416,10 @@ class PdfHelperWindow(QMainWindow):
         return super().eventFilter(watched, qt_event)
 
     def closeEvent(self, event):
+        # 암호 입력 대기 중 작업 스레드가 파괴되는 것을 방지한다.
+        if self.thread is not None or self.install_thread is not None:
+            event.ignore()
+            return
         app = QApplication.instance()
         if app is not None:
             app.removeEventFilter(self)
@@ -456,7 +499,20 @@ class PdfHelperWindow(QMainWindow):
         for item in (self.password_field, self.generate_button, self.copy_button, self.show_checkbox):
             item.setEnabled(enabled)
 
+    @pyqtSlot(object)
+    def _request_input_password(self, request):
+        path = request["path"]
+        prefix = "비밀번호가 올바르지 않습니다. 다시 입력하세요.\n\n" if request["retry"] else ""
+        password, accepted = QInputDialog.getText(
+            self, "입력 PDF 비밀번호",
+            prefix + f"{path.name}\n기존 PDF의 열람 비밀번호를 입력하세요.",
+            QLineEdit.EchoMode.Password,
+        )
+        request["password"] = password if accepted else None
+
     def _start_merge(self):
+        if self.thread is not None or self.install_thread is not None:
+            return
         record_event("MERGE_BUTTON_CLICKED")
         paths = self.files.paths()
         output = self.output_field.text().strip()
@@ -473,17 +529,24 @@ class PdfHelperWindow(QMainWindow):
             if answer != QMessageBox.StandardButton.Yes:
                 return
         record_event("MERGE_PREPARED", count=len(paths), encrypted=password is not None)
-        self.merge_button.setEnabled(False)
-        self.files.setEnabled(False)
+        self.files.reset_pdf_statuses()
+        self.centralWidget().setEnabled(False)
+        self.setAcceptDrops(False)
         self.status_label.setText("PDF 생성 중...")
         self.thread = QThread(self)
         self.worker = MergeWorker(paths, output, password)
         self.worker.moveToThread(self.thread)
+        self.worker.password_requested.connect(
+            self._request_input_password, Qt.ConnectionType.BlockingQueuedConnection
+        )
+        self.worker.pdf_status_changed.connect(self.files.set_pdf_status)
         self.thread.started.connect(self.worker.run)
         self.worker.finished.connect(self._success)
         self.worker.failed.connect(self._failure)
+        self.worker.cancelled.connect(self._cancelled)
         self.worker.finished.connect(self.thread.quit)
         self.worker.failed.connect(self.thread.quit)
+        self.worker.cancelled.connect(self.thread.quit)
         self.thread.finished.connect(self.worker.deleteLater)
         self.thread.finished.connect(self.thread.deleteLater)
         self.thread.finished.connect(self._clear_worker)
@@ -491,10 +554,16 @@ class PdfHelperWindow(QMainWindow):
 
     def _clear_worker(self):
         record_event("MERGE_THREAD_FINISHED")
-        self.merge_button.setEnabled(True)
-        self.files.setEnabled(True)
+        self.centralWidget().setEnabled(True)
+        self.setAcceptDrops(True)
         self.thread = None
         self.worker = None
+        if self._dependency_check_pending:
+            self._dependency_check_pending = False
+            QTimer.singleShot(0, self._check_dependencies)
+
+    def _cancelled(self):
+        self.status_label.setText("비밀번호 입력 취소 · PDF 병합 중단")
 
     def _success(self, pages):
         record_event("MERGE_SUCCEEDED", pages=pages)
