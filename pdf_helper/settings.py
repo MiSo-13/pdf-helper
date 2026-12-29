@@ -1,4 +1,4 @@
-"""PDF Helper 로컬 설정(JSON): 앱 실행 위치의 data/config/settings.json."""
+"""PDF Helper 로컬 설정(JSON): 설치 방식에 맞는 사용자 설정 경로."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 from .diagnostics import logger
+from .storage_paths import is_deb_install, xdg_directory
 
 
 def application_directory() -> Path:
@@ -20,6 +21,8 @@ def application_directory() -> Path:
 
 
 def settings_path() -> Path:
+    if is_deb_install():
+        return xdg_directory("XDG_CONFIG_HOME", ".config") / "settings.json"
     return application_directory() / "data" / "config" / "settings.json"
 
 

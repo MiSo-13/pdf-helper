@@ -1,8 +1,8 @@
 # 설치 및 실행
 
-[다운로드 페이지](https://github.com/MiSo-13/pdf-helper/releases)에서 원하는 버전을 선택하고 Assets의 운영체제별 실행 파일을 받습니다. 아래 안내는 v2.0.0 기준이며 이전 버전의 기능과 요구사항은 다를 수 있습니다.
+[다운로드 페이지](https://github.com/MiSo-13/pdf-helper/releases)에서 원하는 버전을 선택하고 Assets의 운영체제별 실행 파일을 받습니다. 아래 안내는 v2.0.1 기준이며 이전 버전의 기능과 요구사항은 다를 수 있습니다.
 
-설치 프로그램이나 Python은 필요하지 않습니다. 로그와 최근 사용 폴더 설정을 저장할 수 있도록 쓰기 권한이 있는 위치에 앱을 두세요.
+별도 Python 설치는 필요하지 않습니다. 단일 실행 파일은 로그와 설정을 저장할 수 있도록 쓰기 권한이 있는 위치에 두세요. `.deb` 설치형은 사용자 홈에 설정과 로그를 저장합니다.
 
 ## Windows
 
@@ -25,14 +25,31 @@ uname -m
 ldd --version
 ```
 
-| CPU | 파일 | v2.0.0 빌드 기준 glibc |
+| CPU | 설치 패키지 / 단일 실행 파일 | 최소 glibc |
 | --- | --- | --- |
-| `x86_64` | `PDF-Helper-linux-x64` | 2.35 이상 |
-| `aarch64` | `PDF-Helper-linux-arm64` | 2.39 이상 |
+| `x86_64` | `pdf-helper_2.0.1_amd64.deb` / `PDF-Helper-linux-x64` | 2.35 이상 |
+| `aarch64` | `pdf-helper_2.0.1_arm64.deb` / `PDF-Helper-linux-arm64` | 2.39 이상 |
 
 Debian 12 기반 ARM64 Crostini에서는 최신 ARM64 실행 파일이 동작하지 않을 수 있습니다. 실제 기기 및 배포판에 따라 추가 시스템 라이브러리가 필요할 수 있습니다.
 
-다운로드한 파일이 있는 폴더에서 실행합니다.
+### 설치 패키지 (`.deb`, 권장)
+
+ChromeOS 파일 앱에서 다운로드한 `.deb` 파일을 더블클릭하여 Linux에 설치합니다. 또는 터미널에서 다운로드한 파일이 있는 폴더로 이동한 뒤 실행합니다.
+
+```bash
+sudo apt update
+sudo apt install ./pdf-helper_2.0.1_amd64.deb
+```
+
+ARM64에서는 `pdf-helper_2.0.1_arm64.deb`를 사용하세요. 설치 후 ChromeOS 앱 목록의 **Linux 앱 → PDF Helper**에서 실행하거나 터미널에서 `pdf-helper`를 실행합니다.
+
+업데이트는 새 버전의 `.deb`를 같은 방식으로 설치하면 됩니다. 삭제하려면 `sudo apt remove pdf-helper`를 실행합니다. 설정은 `~/.config/pdf-helper/settings.json`, 로그는 `~/.local/state/pdf-helper/logs/`에 저장되며, XDG 환경변수로 변경할 수 있습니다.
+
+기존 단일 실행 파일 및 직접 만든 앱 아이콘은 자동으로 삭제되지 않습니다. 설정을 옮기려면 기존 실행 파일 옆의 `data/config/settings.json`을 설치형 앱의 설정 위치로 복사하세요(앱을 먼저 종료하고 기존 대상 파일이 있다면 백업).
+
+### 단일 실행 파일
+
+설치하지 않고 사용하려면 다운로드한 파일이 있는 폴더에서 실행합니다.
 
 ```bash
 chmod +x PDF-Helper-linux-x64

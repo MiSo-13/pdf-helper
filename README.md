@@ -6,7 +6,7 @@ Free, offline PDF merger, splitter and editor for Windows, macOS, Linux and Chro
 
 [다운로드](https://github.com/MiSo-13/pdf-helper/releases) · [설치 및 실행](docs/install.md) · [사용 방법](docs/user-guide.md) · [변경 이력](CHANGELOG.md)
 
-> 사용 안내는 v2.0.0 기준입니다. 최신 공개 버전은 [다운로드 페이지](https://github.com/MiSo-13/pdf-helper/releases/latest)에서 확인하세요.
+> 사용 안내는 v2.0.1 기준입니다. 최신 공개 버전은 [다운로드 페이지](https://github.com/MiSo-13/pdf-helper/releases/latest)에서 확인하세요.
 
 ## 주요 기능
 
@@ -25,10 +25,10 @@ Free, offline PDF merger, splitter and editor for Windows, macOS, Linux and Chro
 | Windows x64 | `PDF-Helper-windows-x64.exe` |
 | macOS (Intel) | `PDF-Helper-macos-intel.zip` |
 | macOS (Apple Silicon) | `PDF-Helper-macos-arm64.zip` |
-| Linux x64 | `PDF-Helper-linux-x64` |
-| Linux ARM64 | `PDF-Helper-linux-arm64` |
+| Linux x64 (ChromeOS 포함) | `pdf-helper_2.0.1_amd64.deb` 또는 `PDF-Helper-linux-x64` |
+| Linux ARM64 | `pdf-helper_2.0.1_arm64.deb` 또는 `PDF-Helper-linux-arm64` |
 
-ChromeOS에서는 Linux 개발 환경(Crostini)을 활성화하고 CPU에 맞는 Linux 버전을 사용합니다. [ChromeOS 및 Linux 실행 안내](docs/install.md#linux--chromeos)
+ChromeOS에서는 Linux 개발 환경(Crostini)을 활성화하고 `.deb` 파일로 설치하면 앱 목록에서 실행할 수 있습니다. ARM64는 glibc 2.39 이상이 필요합니다. [ChromeOS 및 Linux 실행 안내](docs/install.md#linux--chromeos)
 
 실행 파일을 사용할 때 Python 설치는 필요하지 않습니다. Word를 변환할 때만 [LibreOffice](https://www.libreoffice.org/download/download-libreoffice/)가 필요합니다.
 
