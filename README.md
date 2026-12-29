@@ -1,5 +1,7 @@
 # PDF Helper
 
+개발 버전: **2.0.0 (릴리즈 후보)** · [변경 이력](CHANGELOG.md)
+
 **[최신 버전 다운로드](https://github.com/MiSo-13/pdf-helper/releases/latest)** · [OS별 설치·실행 및 릴리즈 안내](docs/release.md)
 
 Windows, macOS, Linux용 실행 파일은 별도 Python 설치 없이 사용할 수 있습니다. ChromeOS는 Linux 개발 환경(Crostini)에서 Linux용 실행 파일을 사용하세요.

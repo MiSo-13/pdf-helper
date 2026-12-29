@@ -2,6 +2,7 @@
 import sys
 from pathlib import Path
 
+from pdf_helper import __version__
 from pdf_helper.platform_setup import configure_qt_platform
 
 # QApplication 및 QtGui 관련 import 전에 Qt 플랫폼을 결정한다.
@@ -103,6 +104,9 @@ def gui_smoke_test() -> int:
 
 
 def main() -> int:
+    if "--version" in sys.argv:
+        print(__version__)
+        return 0
     if "--preview-smoke-test" in sys.argv:
         return preview_smoke_test()
     if "--gui-smoke-test" in sys.argv:
@@ -114,6 +118,7 @@ def main() -> int:
     try:
         app = QApplication(sys.argv)
         app.setApplicationName("PDF Helper")
+        app.setApplicationVersion(__version__)
         app.setWindowIcon(application_icon())
         app.aboutToQuit.connect(lambda: event("APP_ABOUT_TO_QUIT"))
         window = PdfHelperWindow()
