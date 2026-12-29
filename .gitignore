@@ -12,7 +12,7 @@ build/
 data/config/settings.json
 logs/
 
-# 외부 Personal Use 문양을 사용해 로컬에서 생성한 아이콘
+# 빌드 시 생성되는 PDF Helper 아이콘
 assets/app-icon.png
 assets/app-icon.ico
 assets/app-icon.icns

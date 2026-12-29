@@ -86,8 +86,11 @@ GitHub → Actions → **다중 운영체제 빌드** → **Run workflow** → �
 - 현재 배포는 설치 프로그램(MSI/DMG/DEB)이 아닌 **바로 실행하는 독립 실행형 패키지**입니다.
 - Windows/macOS의 서명 및 공증은 아직 적용되지 않았습니다.
 - macOS와 Linux는 실제 기기에서 처음 실행 테스트를 권장합니다.
-- 크림 소르시에르 문양은 사용 허가가 확인되지 않았으므로 **공개 GitHub Release에는 포함하지 않습니다**. 개인용 로컬 빌드만 별도 아이콘을 사용하도록 구성되어 있습니다.
 - 공개 Release가 생성되지 않았으면 `releases/latest`에서 다운로드할 파일이 보이지 않을 수 있습니다.
+
+## 앱 아이콘
+
+모든 빌드에서 외부 이미지 없이 생성한 PDF Helper 전용 아이콘을 사용합니다. Windows ICO, macOS ICNS, Linux/ChromeOS 창 PNG를 같은 원본 코드에서 생성합니다.
 
 ## PDFium 미리보기 패키징
 

@@ -8,7 +8,8 @@ from pdf_helper.platform_setup import configure_qt_platform
 QT_PLATFORM = configure_qt_platform()
 
 from PyQt6.QtWidgets import QApplication
-from PyQt6.QtGui import QIcon
+from PyQt6.QtGui import QIcon, QPixmap
+from pdf_helper.app_icon import icon_png_bytes
 from pdf_helper.window import PdfHelperWindow
 from pdf_helper.diagnostics import enable_diagnostics, install_qt_logging, event, log_exception
 
@@ -73,9 +74,22 @@ def preview_smoke_test() -> int:
     return 0
 
 
+def application_icon() -> QIcon:
+    if getattr(sys, "frozen", False):
+        base = Path(sys._MEIPASS)
+        return QIcon(str(base / "assets" / "app-icon.png"))
+    pixmap = QPixmap()
+    pixmap.loadFromData(icon_png_bytes(), "PNG")
+    return QIcon(pixmap)
+
+
 def gui_smoke_test() -> int:
     """패키지의 Qt 플랫폼 플러그인과 메인 창 생성/종료를 검사한다."""
     app = QApplication([])
+    icon = application_icon()
+    if icon.isNull() or icon.pixmap(32, 32).isNull():
+        raise RuntimeError("앱 아이콘 로딩 검사 실패")
+    app.setWindowIcon(icon)
     window = PdfHelperWindow()
     try:
         window.show()
@@ -100,10 +114,7 @@ def main() -> int:
     try:
         app = QApplication(sys.argv)
         app.setApplicationName("PDF Helper")
-        base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
-        icon_file = base / "assets" / "app-icon.png"
-        if icon_file.is_file():
-            app.setWindowIcon(QIcon(str(icon_file)))
+        app.setWindowIcon(application_icon())
         app.aboutToQuit.connect(lambda: event("APP_ABOUT_TO_QUIT"))
         window = PdfHelperWindow()
         window.show()
