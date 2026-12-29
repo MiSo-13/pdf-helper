@@ -23,6 +23,9 @@ def test_packaging_icon_by_platform(tmp_path, monkeypatch, platform, suffix):
     command = build_with_icon.build_command(platform)
     assert "--add-data" in command
     assert "pypdfium2_raw" in command
+    assert "PIL.PngImagePlugin" in command
+    assert "PIL.JpegImagePlugin" in command
+    assert "PIL.PdfImagePlugin" in command
     assert "--copy-metadata" in command
     assert "--icon" in command
     assert command[command.index("--icon") + 1].endswith(suffix)
