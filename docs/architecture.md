@@ -40,3 +40,10 @@ PDFium 호출은 전역 Lock으로 직렬화한다. 작업 스레드는 RGB 바�
 - `page_editor.py`: QAbstractListModel을 사용한 페이지 목록과 선택 페이지의 PDFium 미리보기. 전체 썸네일을 미리 만들지 않는다.
 - `window.py`: Qt 기본 타입의 목록 항목 데이터에 편집 계획을 저장해 파일 순서 변경 시 계획도 함께 유지한다. 편집 취소 시 기존 계획은 유지하고 삭제 시 제거한다.
 - `service.py`: 편집 계획을 저장 시 스냅샷으로 전달한다. 원본 페이지 수와 크기/mtime이 일치하는지 검사한 뒤 PdfWriter.append의 pages 인수로 페이지를 선택하고 결과 페이지에 상대 회전을 적용한다. Word 및 암호화 PDF의 기존 로직과 원자적 결과 저장을 유지한다.
+
+## 병합 진행률 및 취소 설계
+
+- `merge_control.py`: 불변 MergeProgress 이벤트와 Lock 기반 MergeControl. 취소 요청과 최종 파일 교체 시작을 상호 배타적으로 처리한다.
+- `conversion_process.py`: 사용자 작업 전용 LibreOffice 프로세스를 실행하며 0.2초 단위 communicate timeout으로 취소를 확인한다. POSIX는 새 세션의 프로세스 그룹을 정리하고 Windows는 살아 있는 실행 프로세스 트리의 종료를 시도한다. 기존 전용 LibreOffice 프로필 및 120초 제한을 유지한다.
+- `service.py`: 입력 검증, 파일 변환/읽기/암호 확인/추가, 결과 암호화/임시 저장 단계에서 체크포인트와 진행 이벤트를 제공한다. pypdf의 단일 호출 자체는 강제로 중단하지 않는다. 마지막 체크포인트 이후 취소 제어의 commit barrier를 통과해야 os.replace를 실행한다.
+- `window.py`: MergeWorker에서 queued signal로 진행 상태를 전달하고 GUI는 입력 영역만 잠근다. 취소 버튼은 직접 스레드 안전 제어 객체에 요청하며 Worker의 이벤트 루프에 의존하지 않는다. 진행률은 완료한 파일 수와 최종 저장 한 단계를 기준으로 계산한다.
