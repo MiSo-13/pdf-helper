@@ -5,6 +5,8 @@
 - `main.py`: PyQt6 QApplication 시작
 - `pdf_helper/window.py`: 파일 선택 / 암호 옵션 / 비동기 작업 / 오류 메시지
 - `pdf_helper/service.py`: LibreOffice 변환, pypdf 병합, AES-256 암호화
+- `pdf_helper/preview.py`: PDFium 단일 페이지 렌더링, 픽셀 크기 제한, 네이티브 핸들 정리
+- `pdf_helper/preview_panel.py`: QThreadPool 단일 작업 및 최신 요청 우선 처리, 페이지 이동, 화면 맞춤, 파일별 암호 세션
 - `tests/test_service.py`: 서비스 로직 회귀 테스트
 
 ## 처리 순서
@@ -27,3 +29,7 @@ GUI는 `QThread`의 작업 객체를 이용해 변환 중에도 이벤트 루프
 - 열람 비밀번호가 필요한 PDF는 올바른 기존 비밀번호가 필요하다. 지원되지 않는 암호화 방식이나 손상된 PDF는 실패할 수 있다.
 - 여러 PDF 및 Word를 목록 순서대로 병합한다.
 - Qt offscreen 회귀 테스트와 별도로 실제 ChromeOS 및 LibreOffice 렌더링 검증이 필요하다.
+
+## 미리보기 설계
+
+PDFium 호출은 전역 Lock으로 직렬화한다. 작업 스레드는 RGB 바이트만 반환하며 GUI 스레드에서 QImage/QPixmap을 생성한다. 최대 1800px 변 및 약 300만 픽셀로 렌더링 크기를 제한하고 화면에서 확대·축소한다. 숨기거나 문서를 바꾸면 이미지를 해제하고 오래된 요청 결과를 버린다. 입력 PDF 비밀번호는 미리보기 성공 후 현재 파일에 한해 보관하고 병합 시 pypdf에서 다시 검증한다. Word 미리보기와 페이지 편집은 후속 과제다.

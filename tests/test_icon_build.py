@@ -22,6 +22,8 @@ def test_packaging_icon_by_platform(tmp_path, monkeypatch, platform, suffix):
     monkeypatch.setattr(build_with_icon, "ROOT", tmp_path)
     command = build_with_icon.build_command(platform)
     assert "--add-data" in command
+    assert "pypdfium2_raw" in command
+    assert "--copy-metadata" in command
     assert "--icon" in command
     assert command[command.index("--icon") + 1].endswith(suffix)
     assert ("--onefile" in command) == (platform != "darwin")
