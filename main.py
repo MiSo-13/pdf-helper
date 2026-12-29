@@ -16,8 +16,10 @@ from pdf_helper.diagnostics import enable_diagnostics, install_qt_logging, event
 def preview_smoke_test() -> int:
     """패키지 내부 PDFium 네이티브 라이브러리의 실제 렌더링을 검사한다."""
     import tempfile
-    from pypdf import PdfWriter
-    from pdf_helper.preview import render_pdf_page
+    from pypdf import PdfWriter, PdfReader
+    from PIL import Image
+    from pdf_helper.preview import render_pdf_page, render_image_page
+    from pdf_helper.service import merge_documents
 
     with tempfile.TemporaryDirectory(prefix="pdf-helper-smoke-") as directory:
         path = Path(directory) / "smoke.pdf"
@@ -31,6 +33,17 @@ def preview_smoke_test() -> int:
         page = render_pdf_page(path)
         if page.page_count != 1 or not page.pixels or page.width >= page.height:
             raise RuntimeError("PDFium 패키지 미리보기 검사 실패")
+        images = [Path(directory) / name for name in ("smoke.png", "smoke.jpg")]
+        for image_path in images:
+            with Image.new("RGB", (60, 100), "red") as image:
+                image.save(image_path)
+            if render_image_page(image_path).image_size != (60, 100):
+                raise RuntimeError("이미지 패키지 미리보기 검사 실패")
+        merged = Path(directory) / "images.pdf"
+        if merge_documents(images, merged) != 2 or len(PdfReader(merged).pages) != 2:
+            raise RuntimeError("이미지 패키지 PDF 변환 검사 실패")
+        if not render_pdf_page(merged).pixels:
+            raise RuntimeError("이미지 변환 결과 PDFium 렌더링 검사 실패")
     return 0
 
 

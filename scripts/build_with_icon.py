@@ -18,6 +18,8 @@ def build_command(platform: str | None = None) -> list[str]:
     cmd = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean",
            "--collect-all", "pypdfium2", "--collect-all", "pypdfium2_raw",
            "--collect-all", "pypdfium2_cfg", "--copy-metadata", "pypdfium2",
+           "--hidden-import", "PIL.PngImagePlugin", "--hidden-import", "PIL.JpegImagePlugin",
+           "--hidden-import", "PIL.PdfImagePlugin", "--copy-metadata", "Pillow",
            "--name", "PDF-Helper", "--add-data", f"{png}{';' if platform == 'win32' else ':'}assets"]
     if platform in ("win32", "darwin"):
         cmd.append("--windowed")
