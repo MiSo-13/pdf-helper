@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from collections.abc import Callable
 import os
+from inspect import signature
 import tempfile
 import shutil
 
@@ -12,6 +13,7 @@ from pypdf import PdfReader, PdfWriter, PageObject
 from pypdf.generic import DictionaryObject, NameObject, DecodedStreamObject
 
 from .merge_control import MergeControl
+from .output_publish import publish_directory
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,12 @@ def optimize_pdf(writer: PdfWriter, checkpoint: Callable[[], None]) -> None:
         checkpoint()
         page.compress_content_streams()
     checkpoint()
-    writer.compress_identical_objects(remove_identicals=True, remove_orphans=True)
+    # pypdf 5.x/초기 6.x와 최신 6.x의 이름 차이를 지원한다.
+    compress = writer.compress_identical_objects
+    if "remove_duplicates" in signature(compress).parameters:
+        compress(remove_duplicates=True, remove_unreferenced=True)
+    else:
+        compress(remove_identicals=True, remove_orphans=True)
     checkpoint()
 
 
@@ -127,9 +134,7 @@ def save_split(writer: PdfWriter, output: Path, options: PdfOptions,
         if control is not None:
             control.begin_commit()
         progress("committing")
-        # Windows는 기존 대상 폴더를 거부한다. POSIX의 외부 동시 생성 경합은
-        # 빈 폴더에 한해 발생할 수 있으므로 공개 직전에도 존재 여부를 검사한다.
-        os.rename(stage, destination)
+        publish_directory(stage, destination)
         return destination
     finally:
         if stage.exists():
