@@ -36,7 +36,7 @@ jobs:
         run: python -m pytest -q
       - name: 소스 실행 검사
         run: |
-          python main.py --version
+          test "$(python main.py --version)" = "$(python -c 'from pdf_helper import __version__; print(__version__)')"
           python main.py --preview-smoke-test
           python main.py --gui-smoke-test
           xvfb-run -a env QT_QPA_PLATFORM=xcb python main.py --gui-smoke-test
