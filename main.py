@@ -122,6 +122,8 @@ def main() -> int:
         app = QApplication(sys.argv)
         app.setApplicationName("PDF Helper")
         app.setApplicationVersion(__version__)
+        if sys.platform == "linux":
+            app.setDesktopFileName("pdf-helper")
         app.setWindowIcon(application_icon())
         app.aboutToQuit.connect(lambda: event("APP_ABOUT_TO_QUIT"))
         window = PdfHelperWindow()

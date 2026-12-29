@@ -10,13 +10,17 @@ import platform
 import sys
 import threading
 
+from .storage_paths import is_deb_install, xdg_directory
+
 _LOGGER = logging.getLogger("pdf_helper")
 _crash_stream = None
 _qt_handler = None
 
 
 def log_directory() -> Path:
-    """배포 실행파일 옆 또는 소스 프로젝트 루트의 logs 디렉터리."""
+    """설치형 Linux는 사용자 상태 폴더, 그 외에는 실행 파일 옆에 저장."""
+    if is_deb_install():
+        return xdg_directory("XDG_STATE_HOME", ".local/state") / "logs"
     if getattr(sys, "frozen", False):
         root = Path(sys.executable).resolve().parent
         if sys.platform == "darwin" and root.name == "MacOS" and root.parent.name == "Contents":

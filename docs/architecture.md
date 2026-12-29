@@ -42,6 +42,6 @@ Linux/ChromeOS에서 Qt 시스템 라이브러리가 필요한 경우 [설치 �
 - Word 변환에는 작업별 LibreOffice 프로필을 사용한다. 제한 시간은 120초다.
 - Crostini의 X11 초기화, 비네이티브 파일 대화상자 및 파일 URL 붙여넣기 동작을 유지한다.
 
-설정은 앱 옆 `data/config/settings.json`, 로그는 `logs/`에 저장한다. macOS는 앱 번들 외부에 저장한다.
+단일 실행 파일의 설정은 앱 옆 `data/config/settings.json`, 로그는 `logs/`에 저장한다. macOS는 앱 번들 외부에 저장한다. `.deb` 설치형은 XDG 사용자 설정·상태 폴더(기본 `~/.config/pdf-helper/`, `~/.local/state/pdf-helper/logs/`)를 사용한다.
 
 새 기능은 별도 브랜치에서 작업하고 회귀 테스트와 함께 PR로 제출한다. 배포는 [릴리즈 절차](release.md)를 따른다.
