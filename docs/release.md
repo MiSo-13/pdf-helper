@@ -96,3 +96,15 @@ PyInstaller 빌드에 pypdfium2 및 pypdfium2_raw의 네이티브 라이브러�
 ## Pillow 이미지 변환 패키징
 
 PNG/JPEG/PDF Pillow 플러그인과 패키지 메타데이터를 PyInstaller에 포함합니다. 기존 `--preview-smoke-test`는 PNG/JPEG 미리보기, 이미지 혼합 PDF 생성 및 PDFium 렌더링까지 검사합니다. 기존 이름의 `PDFium-LICENSES-<platform>.zip`에는 설치된 Pillow wheel의 라이선스 파일도 함께 포함합니다. 실제 ChromeOS 장치와 Windows/macOS의 배포 실행 검증은 별도로 필요합니다.
+
+## 릴리즈 승인 체크리스트 (v2.0.0 후보)
+
+- [ ] PR 및 main 단위/GUI 회귀 테스트 통과
+- [ ] PR 또는 수동 다중 운영체제 빌드 5개 조합 모두 성공 (Windows x64, macOS Intel/ARM64, Linux x64/ARM64)
+- [ ] 각 패키지 `--preview-smoke-test` (PDF/PNG/JPEG, AES-256 분할 및 번호)와 `--gui-smoke-test` 통과. Linux는 Xvfb xcb 검사 포함
+- [ ] 실제 Chromebook에서 glibc/CPU 확인, Linux 파일 및 공유 폴더의 선택/클립보드/저장/분할/한글 경로 검증. 공유 파일시스템의 안전한 분할 이동 미지원 시 Linux 파일 영역 사용
+- [ ] 실제 LibreOffice 변환/취소, Windows/macOS UI 동작, 대용량 메모리 및 로그 확인
+- [ ] PyQt6/Qt 및 기타 의존성의 라이선스와 프로젝트 배포 조건 검토, 필요한 소스/고지 제공 방식 결정. 현재 수집 ZIP은 PDFium 및 Pillow 대상이며 전체 법적 검토를 대체하지 않는다.
+- [ ] 최종 버전/변경 이력 확인 후 승인된 v* 태그 생성
+
+PR 빌드는 결과물을 Actions artifact로만 업로드하고 GitHub Release를 만들지 않습니다. 릴리즈 생성은 태그 push에만 실행됩니다. CI/빌드는 `constraints-ci.txt`를 공통 적용하되 PyInstaller는 6.x 범위를 사용하므로 완전한 재현 빌드는 아닙니다. Linux x64는 Ubuntu 22.04, ARM64는 Ubuntu 24.04 기반으로 검증하며 이보다 오래된 glibc 및 실제 Crostini는 별도로 확인해야 합니다.
