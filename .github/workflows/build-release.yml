@@ -8,6 +8,9 @@ on:
       - '.github/workflows/build-release.yml'
       - 'requirements*.txt'
       - 'constraints-ci.txt'
+      - 'LICENSE'
+      - 'CHANGELOG.md'
+      - 'docs/licensing.md'
       - 'main.py'
       - 'pdf_helper/**'
       - 'scripts/**'
@@ -62,6 +65,7 @@ jobs:
         run: |
           export OPENSSL_DIR="$(brew --prefix openssl@3)"
           export OPENSSL_STATIC=1
+          echo "PDF_HELPER_OPENSSL_DIR=$OPENSSL_DIR" >> "$GITHUB_ENV"
           test -f "$OPENSSL_DIR/lib/libssl.a"
           test -f "$OPENSSL_DIR/lib/libcrypto.a"
           python -m pip install --no-cache-dir --no-binary cryptography -c constraints-ci.txt cryptography
@@ -121,13 +125,13 @@ jobs:
         run: |
           ldd --version
           xvfb-run -a env QT_DEBUG_PLUGINS=1 QT_QPA_PLATFORM=xcb dist/PDF-Helper --gui-smoke-test
-      - name: PDFium 및 Pillow 라이선스 수집
-        run: python scripts/collect_preview_licenses.py dist/PDFium-LICENSES.zip
-      - name: PDFium 및 Pillow 라이선스 업로드
+      - name: 배포 의존성 라이선스 검토 자료 수집
+        run: python scripts/collect_release_licenses.py dist/THIRD-PARTY-LICENSES.zip
+      - name: 배포 의존성 라이선스 검토 자료 업로드
         uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.artifact }}-licenses
-          path: dist/PDFium-LICENSES.zip
+          path: dist/THIRD-PARTY-LICENSES.zip
           if-no-files-found: error
       - name: Windows/Linux 결과 업로드
         if: runner.os != 'macOS'
@@ -154,6 +158,14 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+      - name: 공개 릴리즈 사전 조건 확인
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          test -s LICENSE || { echo "::error::프로젝트 라이선스 확정 후 LICENSE를 추가하세요."; exit 1; }
+          test "$TAG" = "v$(python -c 'from pdf_helper import __version__; print(__version__)')" || { echo "::error::태그와 앱 버전이 일치하지 않습니다."; exit 1; }
       - uses: actions/download-artifact@v4
         with:
           path: release
@@ -167,12 +179,13 @@ jobs:
           cp release/pdf-helper-macos-intel/PDF-Helper.zip package/PDF-Helper-macos-intel.zip
           cp release/pdf-helper-macos-arm64/PDF-Helper.zip package/PDF-Helper-macos-arm64.zip
           for platform in windows-x64 macos-intel macos-arm64 linux-x64 linux-arm64; do
-            cp "release/pdf-helper-${platform}-licenses/PDFium-LICENSES.zip" "package/PDFium-LICENSES-${platform}.zip"
+            cp "release/pdf-helper-${platform}-licenses/THIRD-PARTY-LICENSES.zip" "package/THIRD-PARTY-LICENSES-${platform}.zip"
           done
           chmod +x package/PDF-Helper-linux-*
+          (cd package && sha256sum * > SHA256SUMS.txt)
       - name: GitHub Release 업로드
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          gh release create "${{ github.ref_name }}" package/* --generate-notes --title "PDF Helper ${{ github.ref_name }}"
+          gh release create "${{ github.ref_name }}" package/* --verify-tag --generate-notes --title "PDF Helper ${{ github.ref_name }}"

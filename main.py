@@ -114,7 +114,7 @@ def main() -> int:
     enable_diagnostics()
     event("QT_PLATFORM_SELECTED", platform=QT_PLATFORM)
     install_qt_logging()
-    event("APP_INITIALIZING")
+    event("APP_INITIALIZING", version=__version__)
     try:
         app = QApplication(sys.argv)
         app.setApplicationName("PDF Helper")

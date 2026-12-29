@@ -235,3 +235,7 @@ Linux/Crostini에서 Qt의 `xcb` 플러그인 로딩이 실패하면 다음 시�
 sudo apt-get update
 sudo apt-get install -y libegl1 libgl1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-shape0 libxcb-keysyms1 libxcb-icccm4
 ```
+
+## 배포 라이선스 및 무결성
+
+프로젝트 라이선스는 권리자 결정이 필요하며 현재 정식 v2.0.0 공개 전 검토 중입니다. [배포 라이선스 검토](docs/licensing.md)를 참고하세요. 새 릴리즈는 플랫폼별 의존성 고지 ZIP과 `SHA256SUMS.txt`를 함께 제공하도록 준비했습니다.
