@@ -84,9 +84,9 @@ def collect_licenses(output: Path) -> None:
             archive.write(license_file, "project/LICENSE")
         archive.write(ROOT / "docs" / "licensing.md", "REVIEW.md")
         archive.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-    print("라이선스 검토 자료:", output)
+    print("License review archive created.")
     if manifest["missing_notices"]:
-        print("별도 확인 필요:", ", ".join(manifest["missing_notices"]))
+        print("Notices requiring review:", ", ".join(manifest["missing_notices"]))
 
 
 if __name__ == "__main__":

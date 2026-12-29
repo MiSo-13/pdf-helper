@@ -67,3 +67,16 @@ def test_build_does_not_silently_skip_missing_native_icon(tmp_path, monkeypatch)
     for platform in ("win32", "darwin"):
         with pytest.raises(FileNotFoundError):
             build_with_icon.build_command(platform)
+
+
+def test_icon_generator_with_legacy_console_encoding(tmp_path, monkeypatch):
+    import sys
+    from io import BytesIO, TextIOWrapper
+
+    output = BytesIO()
+    with TextIOWrapper(output, encoding="cp1252") as console:
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "stdout", console)
+            generate_app_icon.generate(tmp_path / "한글")
+            console.flush()
+        assert b"PDF Helper icons generated." in output.getvalue()
