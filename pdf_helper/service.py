@@ -15,6 +15,7 @@ from .page_plan import PagePlan, file_signature
 from .merge_control import MergeCancelled, MergeControl, MergeProgress
 from .conversion_process import run_cancellable
 from .image_conversion import IMAGE_SUFFIXES, convert_image_to_pdf
+from .pdf_utilities import PdfOptions, add_page_number, optimize_pdf, save_split, split_destination
 
 SUPPORTED_SUFFIXES = frozenset({".pdf", ".doc", ".docx"}) | IMAGE_SUFFIXES
 PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
@@ -139,12 +140,14 @@ def merge_documents(
     page_plans: Mapping[str | Path, PagePlan] | None = None,
     control: MergeControl | None = None,
     report_progress: Callable[[MergeProgress], None] | None = None,
+    options: PdfOptions | None = None,
 ) -> int:
     """PDF/Word/이미지를 순서대로 병합하고 최종 교체 전까지 취소할 수 있다."""
     def checkpoint():
         if control is not None:
             control.checkpoint()
 
+    options = options or PdfOptions()
     completed = 0
     total = len(inputs)
     pages = 0
@@ -166,6 +169,10 @@ def merge_documents(
         raise FileNotFoundError("결과 파일을 저장할 폴더가 없습니다.")
     if destination in sources:
         raise ValueError("결과 파일은 입력 파일과 다른 경로여야 합니다.")
+    if options.split_every:
+        split_dir = split_destination(destination)
+        if split_dir.exists() or split_dir.is_symlink():
+            raise FileExistsError(f"분할 결과 폴더가 이미 있습니다: {split_dir}")
     for source in sources:
         checkpoint()
         if source.suffix.lower() not in SUPPORTED_SUFFIXES:
@@ -220,14 +227,16 @@ def merge_documents(
                 progress("appending", index, source)
                 checkpoint()
                 plan = plans.get(source)
+                start = len(writer.pages)
+                title = source.stem if options.bookmarks else None
                 if plan is None:
-                    writer.append(reader)
+                    writer.append(reader, outline_item=title) if title else writer.append(reader)
                 else:
                     if len(reader.pages) != plan.source_count or file_signature(source) != plan.signature:
                         raise ValueError(f"편집 이후 원본 PDF가 변경되었습니다. 페이지를 다시 편집하세요: {source.name}")
                     start = len(writer.pages)
                     # pypdf의 append를 이용해 선택 페이지와 연결된 문서 구조를 유지한다.
-                    writer.append(reader, pages=[page.index for page in plan.pages])
+                    writer.append(reader, pages=[page.index for page in plan.pages], outline_item=title)
                     for offset, page in enumerate(plan.pages):
                         checkpoint()
                         if page.rotation:
@@ -240,6 +249,20 @@ def merge_documents(
             page_count = len(writer.pages)
             if not page_count:
                 raise ValueError("병합할 PDF 페이지가 없습니다.")
+            if options.page_numbers:
+                progress("numbering")
+                for number, page in enumerate(writer.pages, 1):
+                    checkpoint()
+                    add_page_number(page, number, page_count)
+            if options.split_every:
+                progress("splitting")
+                checkpoint()
+                save_split(writer, destination, options, password, control, progress, checkpoint)
+                progress("done")
+                return page_count
+            if options.compress:
+                progress("compressing")
+                optimize_pdf(writer, checkpoint)
             if password is not None:
                 progress("encrypting")
                 checkpoint()
