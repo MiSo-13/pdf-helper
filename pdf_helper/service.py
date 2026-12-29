@@ -14,8 +14,9 @@ from pypdf import PdfReader, PdfWriter
 from .page_plan import PagePlan, file_signature
 from .merge_control import MergeCancelled, MergeControl, MergeProgress
 from .conversion_process import run_cancellable
+from .image_conversion import IMAGE_SUFFIXES, convert_image_to_pdf
 
-SUPPORTED_SUFFIXES = frozenset({".pdf", ".doc", ".docx"})
+SUPPORTED_SUFFIXES = frozenset({".pdf", ".doc", ".docx"}) | IMAGE_SUFFIXES
 PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
 
 
@@ -139,7 +140,7 @@ def merge_documents(
     control: MergeControl | None = None,
     report_progress: Callable[[MergeProgress], None] | None = None,
 ) -> int:
-    """PDF/Word를 순서대로 병합하고 최종 교체 전까지 안전하게 취소할 수 있다."""
+    """PDF/Word/이미지를 순서대로 병합하고 최종 교체 전까지 취소할 수 있다."""
     def checkpoint():
         if control is not None:
             control.checkpoint()
@@ -189,6 +190,10 @@ def merge_documents(
                 checkpoint()
                 if source.suffix.lower() == ".pdf":
                     target = source
+                elif source.suffix.lower() in IMAGE_SUFFIXES:
+                    progress("converting_image", index, source)
+                    checkpoint()
+                    target = convert_image_to_pdf(source, Path(tmp) / str(index), control=control)
                 else:
                     progress("converting", index, source)
                     checkpoint()
